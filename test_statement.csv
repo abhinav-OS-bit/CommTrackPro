@@ -1,0 +1,4 @@
+Policy Number,Insured Name,Product Type,Premium,Commission,Payment Type,Effective Date
+POL-TEST-123,John Doe,HMO,1200,120,NEW_BUSINESS,2024-01-01
+POL-TEST-456,Jane Smith,PPO,2400,240,RENEWAL,2024-02-15
+POL-TEST-789,Bob Wilson,Life,500,50,NEW_BUSINESS,2024-03-01

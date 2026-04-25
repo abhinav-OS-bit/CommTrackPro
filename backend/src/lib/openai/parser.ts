@@ -1,0 +1,109 @@
+import OpenAI from 'openai';
+
+const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+
+// ─── Types ────────────────────────────────────────────────────────────────────
+
+export interface ParsedStatementRow {
+  rowIndex: number;
+  policyNumber: string | null;
+  insuredName: string | null;
+  productType: string | null;
+  premium: number | null;
+  commissionAmount: number | null;
+  paymentType:
+    | 'NEW_BUSINESS'
+    | 'RENEWAL'
+    | 'BONUS'
+    | 'OVERRIDE'
+    | 'CHARGEBACK'
+    | 'ADJUSTMENT'
+    | null;
+  effectiveDate: string | null; // YYYY-MM-DD
+  confidenceScore: number; // 0.0 – 1.0
+}
+
+export interface ParsedStatement {
+  carrierName: string | null;
+  statementPeriod: string | null; // YYYY-MM
+  totalAmount: number | null;
+  rows: ParsedStatementRow[];
+}
+
+// ─── AI Parser ────────────────────────────────────────────────────────────────
+
+export async function parseStatementWithAI(
+  textContent: string,
+  fileType: string,
+  carrierHint?: string
+): Promise<ParsedStatement> {
+  const systemPrompt = `You are an expert insurance commission statement parser.
+Your job is to extract structured data from insurance carrier commission statements.
+These statements come in many different formats — PDFs, Excel exports, CSV files.
+
+You must extract:
+1. The carrier/insurance company name
+2. The statement period (month and year)
+3. Every row of commission data
+
+For each row, extract:
+- Policy number (the unique ID for the insurance policy)
+- Insured name (the policyholder's name)
+- Product type (the type of insurance, e.g. "HMO", "PPO", "Term Life", "Medicare Advantage Plan C")
+- Premium amount (the insurance premium, in dollars)
+- Commission amount (the commission paid to the agent/agency, in dollars)
+- Payment type: classify as one of: NEW_BUSINESS (new policy), RENEWAL (existing policy renewed), BONUS (bonus/incentive), OVERRIDE (override commission), CHARGEBACK (reversal/clawback), ADJUSTMENT (other adjustment)
+- Effective date (the date the policy took effect, if present)
+
+Assign a confidence score 0.0–1.0 for each row:
+- 1.0: all fields clearly present and unambiguous
+- 0.7–0.9: most fields present, minor uncertainty
+- 0.4–0.6: significant uncertainty or missing fields
+- below 0.4: very uncertain, needs manual review
+
+Return ONLY valid JSON matching the schema. No explanation, no markdown, no code blocks.`;
+
+  const userPrompt = `Parse this insurance commission statement.
+${carrierHint ? `Hint: this statement is from carrier "${carrierHint}"` : ''}
+
+Statement content:
+---
+${textContent.slice(0, 12000)}
+---
+
+Return JSON in exactly this format:
+{
+  "carrierName": string | null,
+  "statementPeriod": "YYYY-MM" | null,
+  "totalAmount": number | null,
+  "rows": [
+    {
+      "rowIndex": 0,
+      "policyNumber": string | null,
+      "insuredName": string | null,
+      "productType": string | null,
+      "premium": number | null,
+      "commissionAmount": number | null,
+      "paymentType": "NEW_BUSINESS"|"RENEWAL"|"BONUS"|"OVERRIDE"|"CHARGEBACK"|"ADJUSTMENT"|null,
+      "effectiveDate": "YYYY-MM-DD" | null,
+      "confidenceScore": number
+    }
+  ]
+}`;
+
+  const response = await openai.chat.completions.create({
+    model: 'gpt-4o',
+    messages: [
+      { role: 'system', content: systemPrompt },
+      { role: 'user', content: userPrompt },
+    ],
+    temperature: 0.1,
+    response_format: { type: 'json_object' },
+    max_tokens: 4000,
+  });
+
+  const content = response.choices[0].message.content;
+  if (!content) throw new Error('No response from AI parser');
+
+  return JSON.parse(content) as ParsedStatement;
+}

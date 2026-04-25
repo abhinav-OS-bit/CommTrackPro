@@ -1,0 +1,255 @@
+import { Router, Request, Response } from 'express';
+import { requireAuth } from '../middleware/auth';
+import prisma from '../lib/prisma';
+import { getAgencyContext } from '../utils/get-agency';
+import { calculateSplit } from '../lib/reconciliation/splits';
+import { transactionsToCSV, transactionsToExcel } from '../utils/export';
+
+const router = Router();
+
+// ─── GET /api/transactions ───────────────────────────────────────────────────
+
+router.get('/', requireAuth, async (req: Request, res: Response): Promise<void> => {
+  try {
+    const ctx = await getAgencyContext(req, res);
+    if (!ctx) return;
+
+    const {
+      carrierId,
+      producerId,
+      paymentType,
+      statementPeriod,
+      startDate,
+      endDate,
+      search,
+      page = '1',
+      pageSize = '50',
+      sortBy = 'transactionDate',
+      sortOrder = 'desc',
+    } = req.query as Record<string, string>;
+
+    const take = Math.min(Number(pageSize) || 50, 200);
+    const skip = (Math.max(Number(page) || 1, 1) - 1) * take;
+
+    const where: any = { agencyId: ctx.agencyId };
+    if (carrierId) where.carrierId = carrierId;
+    if (producerId) where.producerId = producerId;
+    if (paymentType) {
+      const types = paymentType.split(',');
+      where.paymentType = types.length > 1 ? { in: types } : types[0];
+    }
+    if (statementPeriod) where.statementPeriod = statementPeriod;
+    if (startDate || endDate) {
+      where.transactionDate = {};
+      if (startDate) where.transactionDate.gte = new Date(startDate);
+      if (endDate) where.transactionDate.lte = new Date(endDate);
+    }
+    if (search) {
+      where.OR = [
+        { policyNumber: { contains: search, mode: 'insensitive' } },
+        { insuredName: { contains: search, mode: 'insensitive' } },
+      ];
+    }
+
+    // Validate sortBy against allowed columns
+    const allowedSort = [
+      'transactionDate',
+      'policyNumber',
+      'insuredName',
+      'premium',
+      'agencyCommission',
+      'producerAmount',
+      'agencyNet',
+      'paymentType',
+    ];
+    const orderByField = allowedSort.includes(sortBy) ? sortBy : 'transactionDate';
+    const orderDir = sortOrder === 'asc' ? 'asc' : 'desc';
+
+    const [data, total, aggregates] = await Promise.all([
+      prisma.commissionTransaction.findMany({
+        where,
+        include: {
+          carrier: { select: { id: true, name: true } },
+          policy: { select: { id: true, policyNumber: true, insuredName: true } },
+          producer: { select: { id: true, name: true } },
+        },
+        orderBy: { [orderByField]: orderDir },
+        skip,
+        take,
+      }),
+      prisma.commissionTransaction.count({ where }),
+      prisma.commissionTransaction.aggregate({
+        where,
+        _sum: {
+          agencyCommission: true,
+          producerAmount: true,
+          agencyNet: true,
+        },
+      }),
+    ]);
+
+    res.json({
+      data,
+      total,
+      page: Math.max(Number(page) || 1, 1),
+      pageSize: take,
+      totals: {
+        agencyCommission: Number(aggregates._sum.agencyCommission ?? 0),
+        producerAmount: Number(aggregates._sum.producerAmount ?? 0),
+        agencyNet: Number(aggregates._sum.agencyNet ?? 0),
+      },
+    });
+  } catch (err) {
+    console.error('[GET /api/transactions]', err);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// ─── GET /api/transactions/export ────────────────────────────────────────────
+
+router.get('/export', requireAuth, async (req: Request, res: Response): Promise<void> => {
+  try {
+    const ctx = await getAgencyContext(req, res);
+    if (!ctx) return;
+
+    const {
+      format = 'csv',
+      carrierId,
+      producerId,
+      paymentType,
+      statementPeriod,
+      startDate,
+      endDate,
+      search,
+    } = req.query as Record<string, string>;
+
+    const where: any = { agencyId: ctx.agencyId };
+    if (carrierId) where.carrierId = carrierId;
+    if (producerId) where.producerId = producerId;
+    if (paymentType) {
+      const types = paymentType.split(',');
+      where.paymentType = types.length > 1 ? { in: types } : types[0];
+    }
+    if (statementPeriod) where.statementPeriod = statementPeriod;
+    if (startDate || endDate) {
+      where.transactionDate = {};
+      if (startDate) where.transactionDate.gte = new Date(startDate);
+      if (endDate) where.transactionDate.lte = new Date(endDate);
+    }
+    if (search) {
+      where.OR = [
+        { policyNumber: { contains: search, mode: 'insensitive' } },
+        { insuredName: { contains: search, mode: 'insensitive' } },
+      ];
+    }
+
+    const transactions = await prisma.commissionTransaction.findMany({
+      where,
+      include: {
+        carrier: { select: { id: true, name: true } },
+        producer: { select: { id: true, name: true } },
+      },
+      orderBy: { transactionDate: 'desc' },
+      take: 5000, // safety cap
+    });
+
+    if (format === 'excel') {
+      const buffer = transactionsToExcel(transactions as any);
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      res.setHeader('Content-Disposition', 'attachment; filename="commissions.xlsx"');
+      res.send(buffer);
+    } else {
+      const csv = transactionsToCSV(transactions as any);
+      res.setHeader('Content-Type', 'text/csv');
+      res.setHeader('Content-Disposition', 'attachment; filename="commissions.csv"');
+      res.send(csv);
+    }
+  } catch (err) {
+    console.error('[GET /api/transactions/export]', err);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// ─── GET /api/transactions/:id ───────────────────────────────────────────────
+
+router.get('/:id', requireAuth, async (req: Request, res: Response): Promise<void> => {
+  try {
+    const ctx = await getAgencyContext(req, res);
+    if (!ctx) return;
+
+    const transaction = await prisma.commissionTransaction.findFirst({
+      where: { id: req.params.id as string, agencyId: ctx.agencyId },
+      include: {
+        carrier: { select: { id: true, name: true } },
+        policy: { select: { id: true, policyNumber: true, insuredName: true, productType: true } },
+        producer: { select: { id: true, name: true } },
+        statement: { select: { id: true, fileName: true } },
+      },
+    });
+
+    if (!transaction) {
+      res.status(404).json({ error: 'Not found' });
+      return;
+    }
+
+    res.json(transaction);
+  } catch (err) {
+    console.error('[GET /api/transactions/:id]', err);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// ─── PATCH /api/transactions/:id ─────────────────────────────────────────────
+
+router.patch('/:id', requireAuth, async (req: Request, res: Response): Promise<void> => {
+  try {
+    const ctx = await getAgencyContext(req, res);
+    if (!ctx) return;
+
+    const transaction = await prisma.commissionTransaction.findFirst({
+      where: { id: req.params.id as string, agencyId: ctx.agencyId },
+    });
+
+    if (!transaction) {
+      res.status(404).json({ error: 'Not found' });
+      return;
+    }
+
+    const { notes, producerId } = req.body;
+
+    // Only notes and producerId are mutable
+    const updateData: any = {};
+    if (notes !== undefined) updateData.notes = notes;
+
+    if (producerId !== undefined && producerId !== transaction.producerId) {
+      updateData.producerId = producerId || null;
+
+      // Recalculate split with new producer
+      const { producerAmount, agencyNet } = await calculateSplit(
+        ctx.agencyId,
+        transaction.carrierId,
+        transaction.policyId,
+        producerId || null,
+        Number(transaction.agencyCommission)
+      );
+      updateData.producerAmount = producerAmount;
+      updateData.agencyNet = agencyNet;
+    }
+
+    const updated = await prisma.commissionTransaction.update({
+      where: { id: req.params.id as string },
+      data: updateData,
+      include: {
+        carrier: { select: { id: true, name: true } },
+        producer: { select: { id: true, name: true } },
+      },
+    });
+
+    res.json(updated);
+  } catch (err) {
+    console.error('[PATCH /api/transactions/:id]', err);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+export default router;

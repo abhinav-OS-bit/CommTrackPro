@@ -1,0 +1,361 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+model Agency {
+  id                  String    @id @default(cuid())
+  name                String
+  npn                 String?
+  phone               String?
+  address             String?
+  city                String?
+  state               String?
+  zip                 String?
+  planTier            PlanTier  @default(TRIAL)
+  stripeCustomerId    String?   @unique
+  stripeSubId         String?   @unique
+  trialEndsAt         DateTime?
+  isActive            Boolean   @default(true)
+  onboardingCompleted Boolean   @default(false)
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  users            User[]
+  carriers         Carrier[]
+  policies         Policy[]
+  statements       Statement[]
+  transactions     CommissionTransaction[]
+  missingPayments  MissingPayment[]
+  producers        Producer[]
+  splitRules       SplitRule[]
+}
+
+enum PlanTier {
+  SOLO
+  AGENCY
+  AGENCY_PRO
+  ENTERPRISE
+  TRIAL
+}
+
+model User {
+  id        String   @id @default(cuid())
+  authId    String   @unique
+  agencyId  String
+  email     String
+  name      String
+  role      UserRole @default(PRODUCER)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  agency   Agency    @relation(fields: [agencyId], references: [id])
+  producer Producer?
+}
+
+enum UserRole {
+  ADMIN
+  PRODUCER
+  VIEWER
+}
+
+model Carrier {
+  id               String           @id @default(cuid())
+  agencyId         String
+  name             String
+  naic             String?
+  lineOfBusiness   LineOfBusiness[]
+  paymentFrequency PaymentFreq      @default(MONTHLY)
+  contactName      String?
+  contactEmail     String?
+  contactPhone     String?
+  portalUrl        String?
+  notes            String?
+  isArchived       Boolean          @default(false)
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+
+  agency          Agency               @relation(fields: [agencyId], references: [id])
+  schedules       CommissionSchedule[]
+  policies        Policy[]
+  statements      Statement[]
+  transactions    CommissionTransaction[]
+  missingPayments MissingPayment[]
+  statementRows   StatementRow[]
+}
+
+enum LineOfBusiness {
+  HEALTH
+  LIFE
+  PROPERTY
+  CASUALTY
+  ANNUITY
+  DISABILITY
+  DENTAL
+  VISION
+  MEDICARE_ADVANTAGE
+  MEDICARE_SUPPLEMENT
+  PART_D
+  SMALL_GROUP
+  LARGE_GROUP
+  OTHER
+}
+
+enum PaymentFreq {
+  MONTHLY
+  QUARTERLY
+  ANNUALLY
+  AS_EARNED
+}
+
+model CommissionSchedule {
+  id            String    @id @default(cuid())
+  carrierId     String
+  productType   String
+  policyYear    Int
+  rateType      RateType  @default(PERCENTAGE)
+  rateValue     Decimal   @db.Decimal(10, 4)
+  effectiveFrom DateTime  @default(now())
+  effectiveTo   DateTime?
+  notes         String?
+  createdAt     DateTime  @default(now())
+
+  carrier Carrier @relation(fields: [carrierId], references: [id])
+}
+
+enum RateType {
+  PERCENTAGE
+  FLAT
+}
+
+model Policy {
+  id            String       @id @default(cuid())
+  agencyId      String
+  carrierId     String
+  producerId    String?
+  policyNumber  String
+  insuredName   String
+  insuredDob    DateTime?
+  productType   String
+  effectiveDate DateTime
+  renewalDate   DateTime?
+  annualPremium Decimal      @db.Decimal(10, 2)
+  status        PolicyStatus @default(ACTIVE)
+  notes         String?
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  agency          Agency                  @relation(fields: [agencyId], references: [id])
+  carrier         Carrier                 @relation(fields: [carrierId], references: [id])
+  producer        Producer?               @relation(fields: [producerId], references: [id])
+  transactions    CommissionTransaction[]
+  missingPayments MissingPayment[]
+
+  @@unique([agencyId, carrierId, policyNumber])
+  @@index([agencyId])
+  @@index([carrierId])
+  @@index([producerId])
+}
+
+enum PolicyStatus {
+  ACTIVE
+  LAPSED
+  CANCELLED
+  PENDING_RENEWAL
+  TERMED
+}
+
+model Producer {
+  id        String   @id @default(cuid())
+  agencyId  String
+  userId    String?  @unique
+  name      String
+  email     String?
+  npn       String?
+  phone     String?
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  agency       Agency                  @relation(fields: [agencyId], references: [id])
+  user         User?                   @relation(fields: [userId], references: [id])
+  policies     Policy[]
+  splitRules   SplitRule[]
+  transactions CommissionTransaction[]
+}
+
+model SplitRule {
+  id         String    @id @default(cuid())
+  agencyId   String
+  producerId String
+  carrierId  String?
+  policyId   String?
+  splitType  SplitType
+  splitValue Decimal   @db.Decimal(10, 4)
+  priority   Int       @default(0)
+  createdAt  DateTime  @default(now())
+
+  agency   Agency   @relation(fields: [agencyId], references: [id])
+  producer Producer @relation(fields: [producerId], references: [id])
+}
+
+enum SplitType {
+  PERCENTAGE
+  FLAT
+}
+
+model Statement {
+  id              String      @id @default(cuid())
+  agencyId        String
+  carrierId       String?
+  fileName        String
+  fileType        String
+  fileSize        Int
+  storagePath     String?
+  statementPeriod String?
+  parseStatus     ParseStatus @default(PENDING)
+  totalRows       Int         @default(0)
+  confirmedRows   Int         @default(0)
+  skippedRows     Int         @default(0)
+  totalAmount     Decimal?    @db.Decimal(10, 2)
+  parseError      String?
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+
+  agency       Agency                  @relation(fields: [agencyId], references: [id])
+  carrier      Carrier?                @relation(fields: [carrierId], references: [id])
+  rows         StatementRow[]
+  transactions CommissionTransaction[]
+}
+
+enum ParseStatus {
+  PENDING
+  PROCESSING
+  NEEDS_REVIEW
+  CONFIRMED
+  FAILED
+}
+
+model StatementRow {
+  id                  String       @id @default(cuid())
+  statementId         String
+  rowIndex            Int
+  parsedPolicyNumber  String?
+  parsedInsuredName   String?
+  parsedProductType   String?
+  parsedPremium       Decimal?     @db.Decimal(10, 2)
+  parsedCommission    Decimal?     @db.Decimal(10, 2)
+  parsedPaymentType   PaymentType?
+  parsedEffectiveDate DateTime?
+  confidenceScore     Decimal      @db.Decimal(3, 2)
+  matchedPolicyId     String?
+  carrierId           String?
+  reviewStatus        RowStatus    @default(PENDING)
+  transactionId       String?
+  createdAt           DateTime     @default(now())
+
+  statement Statement @relation(fields: [statementId], references: [id])
+  carrier   Carrier?  @relation(fields: [carrierId], references: [id])
+
+  @@index([statementId])
+  @@index([matchedPolicyId])
+  @@index([carrierId])
+}
+
+enum RowStatus {
+  PENDING
+  CONFIRMED
+  CORRECTED
+  SKIPPED
+}
+
+enum PaymentType {
+  NEW_BUSINESS
+  RENEWAL
+  BONUS
+  OVERRIDE
+  CHARGEBACK
+  ADJUSTMENT
+}
+
+model CommissionTransaction {
+  id               String      @id @default(cuid())
+  agencyId         String
+  carrierId        String
+  policyId         String?
+  statementId      String?
+  producerId       String?
+  transactionDate  DateTime
+  statementPeriod  String
+  paymentType      PaymentType
+  policyNumber     String
+  insuredName      String
+  productType      String
+  premium          Decimal     @db.Decimal(10, 2)
+  commissionRate   Decimal?    @db.Decimal(10, 4)
+  agencyCommission Decimal     @db.Decimal(10, 2)
+  producerAmount   Decimal     @db.Decimal(10, 2) @default(0)
+  agencyNet        Decimal     @db.Decimal(10, 2) @default(0)
+  isReconciled     Boolean     @default(false)
+  notes            String?
+  createdAt        DateTime    @default(now())
+
+  agency    Agency     @relation(fields: [agencyId], references: [id])
+  carrier   Carrier    @relation(fields: [carrierId], references: [id])
+  policy    Policy?    @relation(fields: [policyId], references: [id])
+  statement Statement? @relation(fields: [statementId], references: [id])
+  producer  Producer?  @relation(fields: [producerId], references: [id])
+
+  @@index([agencyId])
+  @@index([carrierId])
+  @@index([producerId])
+  @@index([transactionDate])
+  @@index([statementId])
+}
+
+model MissingPayment {
+  id              String        @id @default(cuid())
+  agencyId        String
+  carrierId       String
+  policyId        String
+  statementPeriod String
+  expectedAmount  Decimal       @db.Decimal(10, 2)
+  actualAmount    Decimal       @db.Decimal(10, 2) @default(0)
+  variance        Decimal       @db.Decimal(10, 2)
+  reason          MissingReason
+  status          MissingStatus @default(OPEN)
+  notes           String?
+  resolvedAt      DateTime?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  agency   Agency   @relation(fields: [agencyId], references: [id])
+  carrier  Carrier  @relation(fields: [carrierId], references: [id])
+  policy   Policy   @relation(fields: [policyId], references: [id])
+
+  @@index([agencyId])
+  @@index([carrierId])
+  @@index([policyId])
+}
+
+enum MissingReason {
+  NO_PAYMENT_RECEIVED
+  UNDERPAYMENT
+  LATE_PAYMENT
+  CHARGEBACK_WITHOUT_NOTICE
+}
+
+enum MissingStatus {
+  OPEN
+  INVESTIGATING
+  DISPUTED_WITH_CARRIER
+  RESOLVED_PAID
+  RESOLVED_WAIVED
+  FALSE_POSITIVE
+}
