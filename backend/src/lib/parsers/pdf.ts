@@ -1,3 +1,6 @@
+import DOMMatrix from '@thednp/dommatrix';
+(global as any).DOMMatrix = DOMMatrix;
+
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const pdfParse = require('pdf-parse');
 

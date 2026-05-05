@@ -1,6 +1,6 @@
 import 'dotenv/config';
 
-import { DOMMatrix } from '@thednp/dommatrix'
+import DOMMatrix from '@thednp/dommatrix'
 // @ts-ignore
 global.DOMMatrix = DOMMatrix
 
