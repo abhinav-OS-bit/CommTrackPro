@@ -1,4 +1,9 @@
 import 'dotenv/config';
+
+import { DOMMatrix } from '@thednp/dommatrix'
+// @ts-ignore
+global.DOMMatrix = DOMMatrix
+
 import express from 'express';
 import cors from 'cors';
 import morgan from 'morgan';
