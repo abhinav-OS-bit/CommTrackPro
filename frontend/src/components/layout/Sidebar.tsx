@@ -1,0 +1,162 @@
+'use client';
+
+import Link from 'next/link';
+import { usePathname } from 'next/navigation';
+import { useEffect } from 'react';
+import { cn } from '@/lib/utils';
+import { useUIStore } from '@/store/ui';
+import {
+  LayoutDashboard,
+  Building2,
+  FileText,
+  Upload,
+  List,
+  AlertCircle,
+  Users,
+  BarChart2,
+  Settings,
+  X,
+  DollarSign,
+} from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
+
+interface NavItem {
+  label: string;
+  href: string;
+  icon: React.ComponentType<{ className?: string }>;
+  alert?: boolean;
+}
+
+const navItems: NavItem[] = [
+  { label: 'Dashboard', href: '/dashboard', icon: LayoutDashboard },
+  { label: 'Carriers', href: '/carriers', icon: Building2 },
+  { label: 'Policies', href: '/policies', icon: FileText },
+  { label: 'Statements', href: '/statements', icon: Upload },
+  { label: 'Ledger', href: '/ledger', icon: List },
+  { label: 'Missing Payments', href: '/missing', icon: AlertCircle, alert: true },
+  { label: 'Producers', href: '/producers', icon: Users },
+  { label: 'Reports', href: '/reports', icon: BarChart2 },
+];
+
+const bottomItems = [
+  { label: 'Settings', href: '/settings', icon: Settings },
+] as const;
+
+interface SidebarProps {
+  missingCount?: number;
+}
+
+export function Sidebar({ missingCount = 0 }: SidebarProps) {
+  const pathname = usePathname();
+  const { sidebarOpen, setSidebarOpen } = useUIStore();
+
+  // Close on route change (mobile)
+  useEffect(() => {
+    setSidebarOpen(false);
+  }, [pathname, setSidebarOpen]);
+
+  const sidebarContent = (
+    <div className="flex flex-col h-full bg-slate-900 border-r border-slate-800">
+      {/* Brand */}
+      <div className="flex items-center gap-3 px-4 h-16 border-b border-slate-800 flex-shrink-0">
+        <div className="flex items-center justify-center w-8 h-8 bg-blue-600 rounded-lg">
+          <DollarSign className="w-4 h-4 text-white" />
+        </div>
+        <span className="font-bold text-white text-sm tracking-tight">
+          CommTrack Pro
+        </span>
+        {/* Close button — mobile only */}
+        <button
+          onClick={() => setSidebarOpen(false)}
+          className="ml-auto md:hidden text-slate-400 hover:text-white p-1"
+          aria-label="Close menu"
+        >
+          <X className="w-5 h-5" />
+        </button>
+      </div>
+
+      {/* Primary Nav */}
+      <nav className="flex-1 overflow-y-auto py-4 px-3 space-y-0.5">
+        {navItems.map(({ label, href, icon: Icon, alert }) => {
+          const isActive =
+            pathname === href || pathname.startsWith(`${href}/`);
+          return (
+            <Link
+              key={href}
+              href={href}
+              className={cn(
+                'flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-all duration-150 group',
+                isActive
+                  ? 'bg-slate-800 text-white'
+                  : 'text-slate-400 hover:bg-slate-800/60 hover:text-slate-200'
+              )}
+            >
+              <Icon
+                className={cn(
+                  'w-4 h-4 flex-shrink-0',
+                  isActive ? 'text-blue-400' : 'text-slate-500 group-hover:text-slate-300'
+                )}
+              />
+              <span className="flex-1">{label}</span>
+              {alert && missingCount > 0 && (
+                <Badge className="bg-red-500 hover:bg-red-500 text-white text-[10px] px-1.5 py-0 h-4 min-w-[16px]">
+                  {missingCount > 99 ? '99+' : missingCount}
+                </Badge>
+              )}
+            </Link>
+          );
+        })}
+
+        <div className="my-3 border-t border-slate-800" />
+
+        {bottomItems.map(({ label, href, icon: Icon }) => {
+          const isActive = pathname === href || pathname.startsWith(`${href}/`);
+          return (
+            <Link
+              key={href}
+              href={href}
+              className={cn(
+                'flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-all duration-150 group',
+                isActive
+                  ? 'bg-slate-800 text-white'
+                  : 'text-slate-400 hover:bg-slate-800/60 hover:text-slate-200'
+              )}
+            >
+              <Icon
+                className={cn(
+                  'w-4 h-4 flex-shrink-0',
+                  isActive
+                    ? 'text-blue-400'
+                    : 'text-slate-500 group-hover:text-slate-300'
+                )}
+              />
+              <span>{label}</span>
+            </Link>
+          );
+        })}
+      </nav>
+    </div>
+  );
+
+  return (
+    <>
+      {/* Desktop Sidebar */}
+      <aside className="hidden md:flex flex-col w-[240px] flex-shrink-0">
+        {sidebarContent}
+      </aside>
+
+      {/* Mobile Overlay */}
+      {sidebarOpen && (
+        <>
+          <div
+            className="fixed inset-0 bg-black/60 z-40 md:hidden"
+            onClick={() => setSidebarOpen(false)}
+          />
+          <aside className="fixed inset-y-0 left-0 w-[240px] z-50 md:hidden flex flex-col shadow-2xl">
+            {sidebarContent}
+          </aside>
+        </>
+      )}
+    </>
+  );
+}
