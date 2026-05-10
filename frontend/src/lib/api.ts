@@ -209,6 +209,11 @@ export interface DashboardData {
   }>;
   commissionsByMonth: Array<{ month: string; amount: number }>;
   topCarriers: Array<{ carrierId: string; carrierName: string; total: number }>;
+  coverage: {
+    carriersWithStatements: number;
+    totalCarriers: number;
+    period: string;
+  };
 }
 
 // ─── Auth ─────────────────────────────────────────────────────────────────────
@@ -873,4 +878,135 @@ export async function getReport(filters: ReportFilters): Promise<ReportResponse>
   if (filters.carrierId) searchParams.set('carrierId', filters.carrierId);
   if (filters.producerId) searchParams.set('producerId', filters.producerId);
   return apiFetch<ReportResponse>(`/api/reports?${searchParams.toString()}`);
+}
+
+// ─── Forecast types ───────────────────────────────────────────────────────────
+
+export interface ForecastMonth {
+  period: string;
+  projected: number;
+  scheduleBased: number;
+  historicalBased: number;
+}
+
+export interface ForecastData {
+  months: ForecastMonth[];
+  total90Day: number;
+  activePolicyCount: number;
+  carrierCount: number;
+}
+
+// ─── Forecast ─────────────────────────────────────────────────────────────────
+
+export async function getForecast(): Promise<ForecastData> {
+  return apiFetch<ForecastData>('/api/forecast');
+}
+
+// ─── Onboarding (additional) ──────────────────────────────────────────────────
+
+export async function completeOnboarding(): Promise<{ success: boolean }> {
+  return apiFetch<{ success: boolean }>('/api/onboarding/complete', {
+    method: 'PATCH',
+  });
+}
+
+// ─── Team types ───────────────────────────────────────────────────────────────
+
+export interface TeamMember {
+  id: string;
+  authId: string;
+  email: string;
+  name: string;
+  role: 'ADMIN' | 'PRODUCER' | 'VIEWER';
+  isActive: boolean;
+  createdAt: string;
+}
+
+// ─── Team ─────────────────────────────────────────────────────────────────────
+
+export async function getTeam(): Promise<TeamMember[]> {
+  return apiFetch<TeamMember[]>('/api/team');
+}
+
+export async function inviteTeamMember(data: {
+  email: string;
+  name: string;
+  role: 'ADMIN' | 'PRODUCER' | 'VIEWER';
+}): Promise<TeamMember> {
+  return apiFetch<TeamMember>('/api/team/invite', {
+    method: 'POST',
+    body: JSON.stringify(data),
+  });
+}
+
+export async function updateTeamMemberRole(
+  userId: string,
+  role: 'ADMIN' | 'PRODUCER' | 'VIEWER'
+): Promise<TeamMember> {
+  return apiFetch<TeamMember>(`/api/team/${userId}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ role }),
+  });
+}
+
+export async function removeTeamMember(userId: string): Promise<{ success: boolean }> {
+  return apiFetch<{ success: boolean }>(`/api/team/${userId}`, {
+    method: 'DELETE',
+  });
+}
+
+// ─── Billing / Membership ─────────────────────────────────────────────────────
+
+export interface BillingPlan {
+  tier: string;
+  name: string;
+  limits: {
+    maxCarriers: number | string;
+    maxProducers: number | string;
+    maxUsers: number | string;
+  };
+  pricing: { monthly: number; annual: number };
+  isCurrent: boolean;
+}
+
+export interface BillingUsage {
+  carriers: { used: number; limit: number | null };
+  producers: { used: number; limit: number | null };
+  users: { used: number; limit: number | null };
+}
+
+export interface BillingResponse {
+  currentPlan: string;
+  trialEndsAt: string | null;
+  memberSince: string;
+  hasPaymentMethod: boolean;
+  usage: BillingUsage;
+  plans: BillingPlan[];
+}
+
+export async function getBilling(): Promise<BillingResponse> {
+  return apiFetch<BillingResponse>('/api/billing');
+}
+
+export async function changePlan(
+  planTier: string
+): Promise<{ success: boolean; newPlan: string; message: string }> {
+  return apiFetch<{ success: boolean; newPlan: string; message: string }>(
+    '/api/billing/change-plan',
+    {
+      method: 'POST',
+      body: JSON.stringify({ planTier }),
+    }
+  );
+}
+
+export async function cancelPlan(): Promise<{
+  success: boolean;
+  message: string;
+  trialEndsAt: string;
+}> {
+  return apiFetch<{ success: boolean; message: string; trialEndsAt: string }>(
+    '/api/billing/cancel',
+    { method: 'POST' }
+  );
 }

@@ -33,10 +33,19 @@ export async function runReconciliation(
     txByPolicy.set(tx.policyId, list);
   }
 
+  // Step 3: Get all existing missing payment records for this carrier + period to avoid N+1 findFirst
+  const existingMissingPayments = await prisma.missingPayment.findMany({
+    where: { agencyId, carrierId, statementPeriod },
+  });
+  const missingPaymentMap = new Map(existingMissingPayments.map((mp) => [mp.policyId, mp]));
+
   let created = 0;
   let updated = 0;
 
-  // Step 3: For each active policy, compare expected vs actual
+  const updates: any[] = [];
+  const creates: any[] = [];
+
+  // Step 4: For each active policy, compare expected vs actual
   for (const policy of activePolicies) {
     const policyTxs = txByPolicy.get(policy.id) ?? [];
     const nonChargeback = policyTxs.filter((t) => t.paymentType !== 'CHARGEBACK');
@@ -50,61 +59,72 @@ export async function runReconciliation(
     );
 
     const variance = Number(expectedAmount) - actualAmount;
+    const existing = missingPaymentMap.get(policy.id);
 
-    // Only flag if variance > $1 (avoids floating-point noise)
+    // Case A: Variance is negligible (<= $1)
     if (variance <= 1) {
-      // If a missing payment existed and is now resolved, mark it
-      const existing = await prisma.missingPayment.findFirst({
-        where: {
-          agencyId,
-          carrierId,
-          policyId: policy.id,
-          statementPeriod,
-          status: 'OPEN',
-        },
-      });
-      if (existing) {
-        await prisma.missingPayment.update({
-          where: { id: existing.id },
-          data: {
-            actualAmount,
-            variance: 0,
-            status: 'RESOLVED_PAID',
-            resolvedAt: new Date(),
-          },
-        });
+      if (existing && existing.status === 'OPEN') {
+        updates.push(
+          prisma.missingPayment.update({
+            where: { id: existing.id },
+            data: {
+              actualAmount,
+              variance: 0,
+              status: 'RESOLVED_PAID',
+              resolvedAt: new Date(),
+            },
+          })
+        );
         updated++;
       }
       continue;
     }
 
+    // Case B: Missing payment or underpayment detected
     const reason = actualAmount === 0 ? 'NO_PAYMENT_RECEIVED' : 'UNDERPAYMENT';
 
-    const existing = await prisma.missingPayment.findFirst({
-      where: { agencyId, carrierId, policyId: policy.id, statementPeriod },
-    });
-
     if (existing) {
-      await prisma.missingPayment.update({
-        where: { id: existing.id },
-        data: { expectedAmount, actualAmount, variance, reason },
-      });
-      updated++;
+      // Only update if something changed
+      if (
+        Number(existing.expectedAmount) !== expectedAmount ||
+        Number(existing.actualAmount) !== actualAmount ||
+        existing.reason !== reason
+      ) {
+        updates.push(
+          prisma.missingPayment.update({
+            where: { id: existing.id },
+            data: { expectedAmount, actualAmount, variance, reason },
+          })
+        );
+        updated++;
+      }
     } else {
-      await prisma.missingPayment.create({
-        data: {
-          agencyId,
-          carrierId,
-          policyId: policy.id,
-          statementPeriod,
-          expectedAmount,
-          actualAmount,
-          variance,
-          reason,
-          status: 'OPEN',
-        },
+      creates.push({
+        agencyId,
+        carrierId,
+        policyId: policy.id,
+        statementPeriod,
+        expectedAmount,
+        actualAmount,
+        variance,
+        reason,
+        status: 'OPEN',
       });
       created++;
+    }
+  }
+
+  // Step 5: Execute all updates and creates in a single transaction (or batches)
+  if (creates.length > 0) {
+    await prisma.missingPayment.createMany({ data: creates });
+  }
+
+  if (updates.length > 0) {
+    // Prisma doesn't have updateMany with individual values, so we use $transaction
+    // Batching to avoid hitting query limits if there are many updates
+    const batchSize = 50;
+    for (let i = 0; i < updates.length; i += batchSize) {
+      await prisma.$transaction(updates.slice(i, i + batchSize));
     }
   }
 

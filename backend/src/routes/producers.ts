@@ -1,8 +1,9 @@
 import { Router, Request, Response } from 'express';
-import { requireAuth } from '../middleware/auth';
+import { requireAuth, requireRole } from '../middleware/auth';
 import prisma from '../lib/prisma';
 import { getAgencyContext } from '../utils/get-agency';
 import { checkProducerLimit } from '../utils/plan-limits';
+import { sendProducerStatementReady } from '../lib/email';
 import {
   renderStatementToBuffer,
   type ProducerStatementData,
@@ -84,7 +85,7 @@ router.get('/', requireAuth, async (req: Request, res: Response): Promise<void> 
 });
 
 // ─── POST /api/producers ─────────────────────────────────────────────────────
-router.post('/', requireAuth, async (req: Request, res: Response): Promise<void> => {
+router.post('/', requireAuth, requireRole('ADMIN'), async (req: Request, res: Response): Promise<void> => {
   try {
     const ctx = await getAgencyContext(req, res);
     if (!ctx) return;
@@ -213,7 +214,7 @@ router.get('/:id', requireAuth, async (req: Request, res: Response): Promise<voi
 });
 
 // ─── PATCH /api/producers/:id ────────────────────────────────────────────────
-router.patch('/:id', requireAuth, async (req: Request, res: Response): Promise<void> => {
+router.patch('/:id', requireAuth, requireRole('ADMIN'), async (req: Request, res: Response): Promise<void> => {
   try {
     const ctx = await getAgencyContext(req, res);
     if (!ctx) return;
@@ -249,7 +250,7 @@ router.patch('/:id', requireAuth, async (req: Request, res: Response): Promise<v
 });
 
 // ─── DELETE /api/producers/:id (soft) ────────────────────────────────────────
-router.delete('/:id', requireAuth, async (req: Request, res: Response): Promise<void> => {
+router.delete('/:id', requireAuth, requireRole('ADMIN'), async (req: Request, res: Response): Promise<void> => {
   try {
     const ctx = await getAgencyContext(req, res);
     if (!ctx) return;
@@ -582,6 +583,15 @@ router.post(
         `attachment; filename="producer-statement-${producer.name.replace(/\s+/g, '-')}-${period}.pdf"`
       );
       res.send(pdfBuffer);
+
+      // Also send email to producer if they have one (fire-and-forget, after response)
+      if (producer.email) {
+        sendProducerStatementReady(producer.email, {
+          producerName: producer.name,
+          period: statementData.period,
+          totalCommission: totals.producerAmount,
+        }).catch(() => {});
+      }
     } catch (err) {
       console.error('[POST /api/producers/:id/statement/send]', err);
       res.status(500).json({ error: 'Internal server error' });

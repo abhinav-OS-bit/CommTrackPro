@@ -10,12 +10,13 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { Menu, User, CreditCard, LogOut, ChevronDown } from 'lucide-react';
+import { Menu, User, CreditCard, LogOut, ChevronDown, Bell } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 
 interface HeaderProps {
   userEmail?: string;
   userName?: string;
+  upcomingRenewals?: number;
 }
 
 const pageTitles: Record<string, string> = {
@@ -30,7 +31,7 @@ const pageTitles: Record<string, string> = {
   settings: 'Settings',
 };
 
-export function Header({ userEmail, userName }: HeaderProps) {
+export function Header({ userEmail, userName, upcomingRenewals = 0 }: HeaderProps) {
   const router = useRouter();
   const pathname = usePathname();
   const { toggleSidebar } = useUIStore();
@@ -74,7 +75,22 @@ export function Header({ userEmail, userName }: HeaderProps) {
         </h1>
       </div>
 
-      {/* Right: User menu */}
+      {/* Right: Notifications + User menu */}
+      <div className="flex items-center gap-2">
+        {/* Renewal notification bell */}
+        <button
+          id="renewal-bell-btn"
+          onClick={() => router.push('/policies?renewingIn=7')}
+          className="relative p-2 rounded-lg hover:bg-slate-100 transition-colors"
+          aria-label="Upcoming renewals"
+        >
+          <Bell className="w-5 h-5 text-slate-400" />
+          {upcomingRenewals > 0 && (
+            <span className="absolute -top-0.5 -right-0.5 flex items-center justify-center w-4.5 h-4.5 min-w-[18px] px-1 py-0.5 text-[10px] font-bold bg-red-500 text-white rounded-full">
+              {upcomingRenewals > 9 ? '9+' : upcomingRenewals}
+            </span>
+          )}
+        </button>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <button
@@ -127,6 +143,7 @@ export function Header({ userEmail, userName }: HeaderProps) {
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
+      </div>
     </header>
   );
 }

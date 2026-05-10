@@ -6,14 +6,27 @@ const router = Router();
 
 /**
  * GET /api/auth/me
- * Returns the authenticated user's DB record plus their agency's missing-payment badge count.
- * Used by the frontend dashboard layout to populate the header and sidebar.
+ * Returns the authenticated user's DB record plus their agency's missing-payment badge count,
+ * onboarding state, plan info, and upcoming renewal count.
+ * Used by the frontend dashboard layout to populate the header, sidebar, and banners.
  */
 router.get('/me', requireAuth, async (req: Request, res: Response): Promise<void> => {
   try {
     const dbUser = await prisma.user.findUnique({
       where: { authId: req.user.id },
-      select: { name: true, email: true, agencyId: true, role: true },
+      select: {
+        name: true,
+        email: true,
+        agencyId: true,
+        role: true,
+        agency: {
+          select: {
+            onboardingCompleted: true,
+            planTier: true,
+            trialEndsAt: true,
+          },
+        },
+      },
     });
 
     if (!dbUser) {
@@ -21,9 +34,23 @@ router.get('/me', requireAuth, async (req: Request, res: Response): Promise<void
       return;
     }
 
-    const missingCount = await prisma.missingPayment.count({
-      where: { agencyId: dbUser.agencyId, status: 'OPEN' },
-    });
+    // Fan out badge counts in parallel
+    const now = new Date();
+    const in7Days = new Date();
+    in7Days.setDate(in7Days.getDate() + 7);
+
+    const [missingCount, upcomingRenewals7d] = await Promise.all([
+      prisma.missingPayment.count({
+        where: { agencyId: dbUser.agencyId, status: 'OPEN' },
+      }),
+      prisma.policy.count({
+        where: {
+          agencyId: dbUser.agencyId,
+          status: 'ACTIVE',
+          renewalDate: { gte: now, lte: in7Days },
+        },
+      }),
+    ]);
 
     res.json({
       name: dbUser.name,
@@ -31,6 +58,10 @@ router.get('/me', requireAuth, async (req: Request, res: Response): Promise<void
       agencyId: dbUser.agencyId,
       role: dbUser.role,
       missingCount,
+      onboardingCompleted: dbUser.agency.onboardingCompleted,
+      planTier: dbUser.agency.planTier,
+      trialEndsAt: dbUser.agency.trialEndsAt?.toISOString() ?? null,
+      upcomingRenewals7d,
     });
   } catch (err) {
     console.error('[GET /api/auth/me]', err);
@@ -39,3 +70,4 @@ router.get('/me', requireAuth, async (req: Request, res: Response): Promise<void
 });
 
 export default router;
+

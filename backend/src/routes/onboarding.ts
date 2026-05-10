@@ -121,4 +121,30 @@ router.get('/', requireAuth, async (req: Request, res: Response): Promise<void> 
   }
 });
 
+/**
+ * PATCH /api/onboarding/complete
+ * Marks the agency onboarding as completed.
+ */
+router.patch('/complete', requireAuth, async (req: Request, res: Response): Promise<void> => {
+  try {
+    const dbUser = await prisma.user.findUnique({
+      where: { authId: req.user.id },
+    });
+    if (!dbUser) {
+      res.status(404).json({ error: 'User not found' });
+      return;
+    }
+
+    await prisma.agency.update({
+      where: { id: dbUser.agencyId },
+      data: { onboardingCompleted: true },
+    });
+
+    res.json({ success: true });
+  } catch (err) {
+    console.error('[PATCH /api/onboarding/complete]', err);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
 export default router;

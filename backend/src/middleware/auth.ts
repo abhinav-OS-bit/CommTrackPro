@@ -1,5 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
 import { Request, Response, NextFunction } from 'express';
+import prisma from '../lib/prisma';
 
 // Augment Express Request to carry the authenticated user
 declare global {
@@ -8,6 +9,13 @@ declare global {
       user: {
         id: string;
         email: string | undefined;
+      };
+      /** Set by requireRole() — avoids redundant DB lookups downstream */
+      dbUser?: {
+        userId: string;
+        agencyId: string;
+        role: string;
+        planTier: string;
       };
     }
   }
@@ -49,3 +57,52 @@ export async function requireAuth(
 
   next();
 }
+
+/**
+ * Middleware factory: checks that the authenticated user has one of the
+ * allowed roles. Must be placed AFTER requireAuth in the middleware chain.
+ * Also attaches req.dbUser for downstream convenience.
+ */
+export function requireRole(...allowedRoles: string[]) {
+  return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const dbUser = await prisma.user.findUnique({
+        where: { authId: req.user.id },
+        select: {
+          id: true,
+          agencyId: true,
+          role: true,
+          agency: { select: { planTier: true } },
+        },
+      });
+
+      if (!dbUser) {
+        res.status(404).json({ error: 'User not found' });
+        return;
+      }
+
+      if (!allowedRoles.includes(dbUser.role)) {
+        res.status(403).json({
+          error: 'Insufficient permissions',
+          required: allowedRoles,
+          current: dbUser.role,
+        });
+        return;
+      }
+
+      // Attach for downstream handlers to avoid another DB hit
+      req.dbUser = {
+        userId: dbUser.id,
+        agencyId: dbUser.agencyId,
+        role: dbUser.role,
+        planTier: dbUser.agency.planTier,
+      };
+
+      next();
+    } catch (err) {
+      console.error('[requireRole]', err);
+      res.status(500).json({ error: 'Internal server error' });
+    }
+  };
+}
+

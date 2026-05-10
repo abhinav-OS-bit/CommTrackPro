@@ -15,6 +15,7 @@
     "@react-pdf/renderer": "^4.5.1",
     "@supabase/supabase-js": "^2.104.0",
     "@thednp/dommatrix": "^3.0.4",
+    "@vercel/functions": "^3.5.0",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",

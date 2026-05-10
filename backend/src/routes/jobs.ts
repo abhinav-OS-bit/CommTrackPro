@@ -1,0 +1,136 @@
+import { Router, Request, Response } from 'express';
+import prisma from '../lib/prisma';
+import { sendRenewalReminder, sendWeeklySummary } from '../lib/email';
+
+const router = Router();
+
+/** Shared auth guard for cron endpoints. */
+function verifyCronSecret(req: Request, res: Response): boolean {
+  const secret = process.env.JOB_SECRET;
+  if (secret && req.headers['x-job-secret'] !== secret) {
+    res.status(401).json({ error: 'Unauthorized' });
+    return false;
+  }
+  return true;
+}
+
+/**
+ * GET /api/jobs/check-renewals
+ * Intended to be called by a cron service (e.g. Vercel Cron, GitHub Actions,
+ * cURL) once per day. Sends renewal-reminder emails for policies expiring in
+ * exactly 7 days.
+ */
+router.get('/check-renewals', async (req: Request, res: Response): Promise<void> => {
+  if (!verifyCronSecret(req, res)) return;
+
+  try {
+    const now = new Date();
+    // Compute the start/end of the day that is 7 days from now without
+    // mutating the same Date object (was the previous bug).
+    const targetDay = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 7);
+    const startDate = new Date(targetDay.getFullYear(), targetDay.getMonth(), targetDay.getDate(), 0, 0, 0, 0);
+    const endDate   = new Date(targetDay.getFullYear(), targetDay.getMonth(), targetDay.getDate(), 23, 59, 59, 999);
+
+    const policiesToRemind = await prisma.policy.findMany({
+      where: {
+        renewalDate: { gte: startDate, lte: endDate },
+        status: 'ACTIVE',
+      },
+      include: {
+        carrier: { select: { name: true } },
+        agency: {
+          include: { users: { where: { role: 'ADMIN' }, select: { email: true } } },
+        },
+      },
+    });
+
+    // Fan-out all emails in parallel — no need to await each sequentially
+    const emailPromises: Promise<void>[] = [];
+    for (const policy of policiesToRemind) {
+      for (const admin of policy.agency.users) {
+        emailPromises.push(
+          sendRenewalReminder(admin.email, {
+            insuredName: policy.insuredName,
+            policyNumber: policy.policyNumber,
+            renewalDate: policy.renewalDate!,
+            carrierName: policy.carrier.name,
+          })
+        );
+      }
+    }
+    await Promise.allSettled(emailPromises); // allSettled so one failure doesn't abort the rest
+
+    res.json({ processed: policiesToRemind.length, emailsSent: emailPromises.length });
+  } catch (err) {
+    console.error('[Job: check-renewals] Failed', err);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+/**
+ * GET /api/jobs/weekly-summary
+ * Intended to be called once per week. Sends a performance digest to each
+ * agency's admin users.
+ */
+router.get('/weekly-summary', async (req: Request, res: Response): Promise<void> => {
+  if (!verifyCronSecret(req, res)) return;
+
+  try {
+    const oneWeekAgo = new Date();
+    oneWeekAgo.setDate(oneWeekAgo.getDate() - 7);
+
+    const agencies = await prisma.agency.findMany({
+      where: { isActive: true },
+      include: {
+        users: { where: { role: 'ADMIN' }, select: { email: true } },
+      },
+    });
+
+    // Fan out the per-agency DB queries in parallel (one Promise.all per agency
+    // would still be N agencies × 3 queries; fan-out means all fire at once).
+    const agencyStats = await Promise.all(
+      agencies.map((agency) =>
+        Promise.all([
+          prisma.commissionTransaction.aggregate({
+            where: { agencyId: agency.id, transactionDate: { gte: oneWeekAgo } },
+            _sum: { agencyCommission: true },
+          }),
+          prisma.missingPayment.aggregate({
+            where: { agencyId: agency.id, createdAt: { gte: oneWeekAgo } },
+            _sum: { variance: true },
+            _count: { _all: true },
+          }),
+          prisma.policy.count({
+            where: { agencyId: agency.id, createdAt: { gte: oneWeekAgo } },
+          }),
+        ])
+      )
+    );
+
+    // Build all email sends and fan them out too
+    const emailPromises: Promise<void>[] = [];
+    for (let i = 0; i < agencies.length; i++) {
+      const agency = agencies[i];
+      const [commissions, missing, newPolicies] = agencyStats[i];
+
+      const stats = {
+        totalCommissions: Number(commissions._sum.agencyCommission ?? 0),
+        missingCount: missing._count._all,
+        missingTotal: Number(missing._sum.variance ?? 0),
+        newPolicies,
+      };
+
+      for (const admin of agency.users) {
+        emailPromises.push(sendWeeklySummary(admin.email, stats));
+      }
+    }
+    await Promise.allSettled(emailPromises);
+
+    res.json({ agenciesProcessed: agencies.length, emailsSent: emailPromises.length });
+  } catch (err) {
+    console.error('[Job: weekly-summary] Failed', err);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+export default router;

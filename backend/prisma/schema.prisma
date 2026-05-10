@@ -23,6 +23,8 @@ model Agency {
   trialEndsAt         DateTime?
   isActive            Boolean   @default(true)
   onboardingCompleted Boolean   @default(false)
+  paddleCustomerId    String?   @unique
+  paddleSubId         String?   @unique
   createdAt           DateTime  @default(now())
   updatedAt           DateTime  @updatedAt
 
@@ -45,15 +47,16 @@ enum PlanTier {
 }
 
 model User {
-  id        String   @id @default(cuid())
-  authId    String   @unique
-  agencyId  String
-  email     String
-  name      String
-  role      UserRole @default(PRODUCER)
-  isActive  Boolean  @default(true)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id                String   @id @default(cuid())
+  authId            String   @unique
+  agencyId          String
+  email             String
+  name              String
+  role              UserRole @default(PRODUCER)
+  notificationPrefs Json?
+  isActive          Boolean  @default(true)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
 
   agency   Agency    @relation(fields: [agencyId], references: [id])
   producer Producer?

@@ -3,6 +3,8 @@
 import { useMemo } from 'react';
 import dynamic from 'next/dynamic';
 import { useDashboard } from '@/hooks/useDashboard';
+import { useForecast } from '@/hooks/useForecast';
+import { OnboardingChecklist } from '@/components/shared/OnboardingChecklist';
 import { formatCurrency, formatCurrencyCompact } from '@/lib/utils/currency';
 import { formatDate } from '@/lib/utils/dates';
 import { StatusBadge } from '@/components/shared/StatusBadge';
@@ -17,6 +19,9 @@ import {
   Upload,
   ArrowUpRight,
   ArrowDownRight,
+  ShieldCheck,
+  TrendingUp as TrendingUpIcon,
+  Calendar,
 } from 'lucide-react';
 
 // Lazy-load Recharts (~200KB) — only loaded when the chart section renders
@@ -33,6 +38,7 @@ const CommissionChart = dynamic(() => import('./CommissionChart'), {
 export default function DashboardPage() {
   const router = useRouter();
   const { data, isLoading } = useDashboard();
+  const { data: forecastData } = useForecast();
 
   // Chart data — format month labels (memoized to avoid recomputing on every render)
   const chartData = useMemo(() => {
@@ -111,6 +117,9 @@ export default function DashboardPage() {
 
   return (
     <div className="space-y-6">
+      {/* Onboarding Checklist — shown until completed */}
+      <OnboardingChecklist />
+
       {/* Row 1 — Stat Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {/* This Month */}
@@ -232,6 +241,127 @@ export default function DashboardPage() {
       {/* Row 2 — Chart (lazy-loaded) */}
       {chartData.length > 0 && (
         <CommissionChart data={chartData} />
+      )}
+
+      {/* Row 2.5 — Statement Coverage Widget */}
+      {data.coverage && data.coverage.totalCarriers > 0 && (
+        <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5">
+          <div className="flex items-center justify-between mb-3">
+            <div className="flex items-center gap-2">
+              <div className="w-8 h-8 rounded-lg bg-emerald-100 flex items-center justify-center">
+                <ShieldCheck className="h-4 w-4 text-emerald-600" />
+              </div>
+              <div>
+                <h2 className="text-sm font-semibold text-slate-900">
+                  Statement Coverage
+                </h2>
+                <p className="text-xs text-slate-400">
+                  {data.coverage.period}
+                </p>
+              </div>
+            </div>
+            <span className="text-lg font-bold text-slate-900">
+              {data.coverage.carriersWithStatements}/{data.coverage.totalCarriers}
+            </span>
+          </div>
+          {/* Progress bar */}
+          <div className="w-full bg-slate-100 rounded-full h-2.5 overflow-hidden">
+            <div
+              className={`h-full rounded-full transition-all duration-500 ${
+                data.coverage.carriersWithStatements >= data.coverage.totalCarriers
+                  ? 'bg-emerald-500'
+                  : data.coverage.carriersWithStatements / data.coverage.totalCarriers >= 0.5
+                  ? 'bg-amber-400'
+                  : 'bg-red-400'
+              }`}
+              style={{
+                width: `${Math.min(
+                  100,
+                  (data.coverage.carriersWithStatements / data.coverage.totalCarriers) * 100
+                )}%`,
+              }}
+            />
+          </div>
+          <div className="flex items-center justify-between mt-2">
+            <p className="text-xs text-slate-500">
+              {data.coverage.carriersWithStatements >= data.coverage.totalCarriers
+                ? 'All carriers have confirmed statements this month ✓'
+                : `${data.coverage.totalCarriers - data.coverage.carriersWithStatements} carrier(s) still missing a statement`}
+            </p>
+            {data.coverage.carriersWithStatements < data.coverage.totalCarriers && (
+              <Button
+                variant="link"
+                className="p-0 h-auto text-xs text-amber-600"
+                onClick={() => router.push('/statements/upload')}
+              >
+                Upload missing →
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Row 2.75 — 90-Day Forecast */}
+      {forecastData && forecastData.total90Day > 0 && (
+        <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5">
+          <div className="flex items-center justify-between mb-4">
+            <div className="flex items-center gap-2">
+              <div className="w-8 h-8 rounded-lg bg-blue-100 flex items-center justify-center">
+                <Calendar className="h-4 w-4 text-blue-600" />
+              </div>
+              <div>
+                <h2 className="text-sm font-semibold text-slate-900">
+                  90-Day Income Forecast
+                </h2>
+                <p className="text-xs text-slate-400">
+                  Based on {forecastData.activePolicyCount} active policies across {forecastData.carrierCount} carriers
+                </p>
+              </div>
+            </div>
+            <div className="text-right">
+              <p className="text-2xl font-bold text-blue-700">
+                {formatCurrency(forecastData.total90Day)}
+              </p>
+              <p className="text-xs text-slate-400">projected</p>
+            </div>
+          </div>
+          <div className="grid grid-cols-3 gap-3">
+            {forecastData.months.map((m) => {
+              const monthLabel = new Date(m.period + '-01').toLocaleDateString('en-US', {
+                month: 'short',
+                year: 'numeric',
+              });
+              const maxProjected = Math.max(...forecastData.months.map((x) => x.projected), 1);
+              const barWidth = (m.projected / maxProjected) * 100;
+              return (
+                <div key={m.period} className="bg-slate-50 rounded-lg p-3 border border-slate-100">
+                  <p className="text-xs font-medium text-slate-500 mb-1">{monthLabel}</p>
+                  <p className="text-lg font-bold text-slate-900">
+                    {formatCurrencyCompact(m.projected)}
+                  </p>
+                  <div className="w-full bg-slate-200 rounded-full h-1.5 mt-2 overflow-hidden">
+                    <div
+                      className="h-full bg-blue-500 rounded-full transition-all duration-500"
+                      style={{ width: `${barWidth}%` }}
+                    />
+                  </div>
+                  <div className="flex items-center gap-2 mt-1.5">
+                    {m.scheduleBased > 0 && (
+                      <span className="text-[10px] text-emerald-600">
+                        {formatCurrencyCompact(m.scheduleBased)} schedule
+                      </span>
+                    )}
+                    {m.historicalBased > 0 && (
+                      <span className="text-[10px] text-amber-600">
+                        {formatCurrencyCompact(m.historicalBased)} historical
+                      </span>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
       )}
 
       {/* Row 3 — Two columns */}

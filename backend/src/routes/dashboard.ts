@@ -32,6 +32,9 @@ router.get('/', requireAuth, async (req: Request, res: Response): Promise<void> 
     const renewalEnd = new Date();
     renewalEnd.setDate(renewalEnd.getDate() + 30);
 
+    const currentPeriod = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const twelveMonthsAgo = new Date(now.getFullYear(), now.getMonth() - 11, 1);
+
     const [
       commissionsThisMonth,
       commissionsLastMonth,
@@ -40,39 +43,34 @@ router.get('/', requireAuth, async (req: Request, res: Response): Promise<void> 
       totalActivePolicies,
       recentTransactions,
       upcomingRenewals,
+      monthlyRaw,
+      topCarriersRaw,
+      coverageStats,
     ] = await Promise.all([
-      // Commissions this month
+      // 1. Commissions this month
       prisma.commissionTransaction.aggregate({
-        where: {
-          agencyId,
-          transactionDate: { gte: monthStart, lte: monthEnd },
-        },
+        where: { agencyId, transactionDate: { gte: monthStart, lte: monthEnd } },
         _sum: { agencyCommission: true },
       }),
-      // Commissions last month
+      // 2. Commissions last month
       prisma.commissionTransaction.aggregate({
-        where: {
-          agencyId,
-          transactionDate: { gte: lastMonthStart, lte: lastMonthEnd },
-        },
+        where: { agencyId, transactionDate: { gte: lastMonthStart, lte: lastMonthEnd } },
         _sum: { agencyCommission: true },
       }),
-      // Commissions YTD
+      // 3. Commissions YTD
       prisma.commissionTransaction.aggregate({
-        where: {
-          agencyId,
-          transactionDate: { gte: ytdStart },
-        },
+        where: { agencyId, transactionDate: { gte: ytdStart } },
         _sum: { agencyCommission: true },
       }),
-      // Missing payments (OPEN)
-      prisma.missingPayment.findMany({
+      // 4. Missing payments — use aggregate instead of fetching all rows
+      prisma.missingPayment.aggregate({
         where: { agencyId, status: 'OPEN' },
-        select: { variance: true },
+        _sum: { variance: true },
+        _count: { _all: true },
       }),
-      // Active policies count
+      // 5. Active policies count
       prisma.policy.count({ where: { agencyId, status: 'ACTIVE' } }),
-      // Recent transactions
+      // 6. Recent transactions
       prisma.commissionTransaction.findMany({
         where: { agencyId },
         include: {
@@ -82,84 +80,76 @@ router.get('/', requireAuth, async (req: Request, res: Response): Promise<void> 
         orderBy: { transactionDate: 'desc' },
         take: 10,
       }),
-      // Upcoming renewals
+      // 7. Upcoming renewals
       prisma.policy.findMany({
         where: {
           agencyId,
           status: 'ACTIVE',
           renewalDate: { gte: now, lte: renewalEnd },
         },
-        include: {
-          carrier: { select: { name: true } },
-        },
+        include: { carrier: { select: { name: true } } },
         orderBy: { renewalDate: 'asc' },
         take: 10,
       }),
+      // 8. Commissions by month (last 12 months)
+      prisma.$queryRawUnsafe<Array<{ month: string; amount: string }>>(
+        `SELECT TO_CHAR("transactionDate", 'YYYY-MM') AS month, SUM("agencyCommission")::text AS amount
+         FROM "CommissionTransaction" WHERE "agencyId" = $1 AND "transactionDate" >= $2
+         GROUP BY month ORDER BY month ASC`,
+        agencyId,
+        twelveMonthsAgo
+      ),
+      // 9. Top carriers YTD — JOIN with Carrier to avoid a post-hoc name lookup
+      prisma.$queryRawUnsafe<Array<{ carrierId: string; carrierName: string; total: string }>>(
+        `SELECT ct."carrierId", c."name" AS "carrierName", SUM(ct."agencyCommission")::text AS total
+         FROM "CommissionTransaction" ct
+         JOIN "Carrier" c ON c."id" = ct."carrierId"
+         WHERE ct."agencyId" = $1 AND ct."transactionDate" >= $2
+         GROUP BY ct."carrierId", c."name" ORDER BY SUM(ct."agencyCommission") DESC LIMIT 5`,
+        agencyId,
+        ytdStart
+      ),
+      // 10. Coverage Stats
+      Promise.all([
+        prisma.statement.findMany({
+          where: { agencyId, statementPeriod: currentPeriod, parseStatus: 'CONFIRMED' },
+          select: { carrierId: true },
+        }),
+        prisma.carrier.count({ where: { agencyId, isArchived: false } }),
+      ]),
     ]);
 
-    // Commissions by month (last 12 months) — use raw SQL for grouping
-    const twelveMonthsAgo = new Date(now.getFullYear(), now.getMonth() - 11, 1);
+    // Missing payment totals — now from a single aggregate
+    const missingCommissionsTotal = Number((missingOpen as any)._sum.variance ?? 0);
+    const missingCommissionsCount = (missingOpen as any)._count._all as number;
 
-    const monthlyRaw: Array<{ month: string; amount: string }> = await prisma.$queryRawUnsafe(
-      `SELECT
-         TO_CHAR("transactionDate", 'YYYY-MM') AS month,
-         SUM("agencyCommission")::text AS amount
-       FROM "CommissionTransaction"
-       WHERE "agencyId" = $1 AND "transactionDate" >= $2
-       GROUP BY month
-       ORDER BY month ASC`,
-      agencyId,
-      twelveMonthsAgo
-    );
-
-    // Top carriers YTD
-    const topCarriersRaw: Array<{ carrierId: string; total: string }> = await prisma.$queryRawUnsafe(
-      `SELECT
-         "carrierId",
-         SUM("agencyCommission")::text AS total
-       FROM "CommissionTransaction"
-       WHERE "agencyId" = $1 AND "transactionDate" >= $2
-       GROUP BY "carrierId"
-       ORDER BY SUM("agencyCommission") DESC
-       LIMIT 5`,
-      agencyId,
-      ytdStart
-    );
-
-    // Resolve carrier names for topCarriers
-    const carrierIds = topCarriersRaw.map((c) => c.carrierId);
-    const carrierNames = carrierIds.length
-      ? await prisma.carrier.findMany({
-          where: { id: { in: carrierIds } },
-          select: { id: true, name: true },
-        })
-      : [];
-    const carrierMap = Object.fromEntries(carrierNames.map((c) => [c.id, c.name]));
-
-    // Missing payment totals
-    const missingCommissionsTotal = missingOpen.reduce(
-      (sum, m) => sum + Number(m.variance),
-      0
-    );
+    // Coverage calculation
+    const [confirmedStatements, totalCarriers] = coverageStats as [any[], number];
+    const uniqueCarriersWithStatements = new Set(confirmedStatements.map((s) => s.carrierId)).size;
 
     res.json({
       commissionsThisMonth: Number(commissionsThisMonth._sum.agencyCommission ?? 0),
       commissionsLastMonth: Number(commissionsLastMonth._sum.agencyCommission ?? 0),
       commissionsYTD: Number(commissionsYTD._sum.agencyCommission ?? 0),
       missingCommissionsTotal,
-      missingCommissionsCount: missingOpen.length,
+      missingCommissionsCount,
       totalActivePolicies,
       recentTransactions,
       upcomingRenewals,
-      commissionsByMonth: monthlyRaw.map((r) => ({
+      commissionsByMonth: (monthlyRaw as any[]).map((r) => ({
         month: r.month,
         amount: Number(r.amount),
       })),
-      topCarriers: topCarriersRaw.map((c) => ({
+      topCarriers: (topCarriersRaw as any[]).map((c) => ({
         carrierId: c.carrierId,
-        carrierName: carrierMap[c.carrierId] ?? 'Unknown',
+        carrierName: c.carrierName ?? 'Unknown',
         total: Number(c.total),
       })),
+      coverage: {
+        carriersWithStatements: uniqueCarriersWithStatements,
+        totalCarriers,
+        period: currentPeriod,
+      },
     });
   } catch (err) {
     console.error('[GET /api/dashboard]', err);

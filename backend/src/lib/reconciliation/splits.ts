@@ -11,32 +11,51 @@ export async function calculateSplit(
   carrierId: string,
   policyId: string | null,
   producerId: string | null,
-  agencyCommission: number
+  agencyCommission: number,
+  preloadedRules?: any[]
 ): Promise<{ producerAmount: number; agencyNet: number }> {
   // If no producer, agency keeps everything
   if (!producerId) {
     return { producerAmount: 0, agencyNet: agencyCommission };
   }
 
-  // Find the most specific applicable split rule
-  const rules = await prisma.splitRule.findMany({
-    where: {
-      agencyId,
-      producerId,
-      OR: [
-        ...(policyId
-          ? [{ carrierId, policyId }]
-          : []),
-        { carrierId, policyId: null },
-        { carrierId: null, policyId: null },
+  // Use preloaded rules if provided, otherwise fetch
+  let rules: any[];
+  if (preloadedRules) {
+    rules = preloadedRules
+      .filter((r) => r.producerId === producerId)
+      .filter((r) => {
+        const matchesPolicy = policyId && r.carrierId === carrierId && r.policyId === policyId;
+        const matchesCarrier = r.carrierId === carrierId && !r.policyId;
+        const matchesGlobal = !r.carrierId && !r.policyId;
+        return matchesPolicy || matchesCarrier || matchesGlobal;
+      })
+      .sort((a, b) => {
+        // specificity sort: non-null policyId first, then non-null carrierId, then priority
+        if (a.policyId && !b.policyId) return -1;
+        if (!a.policyId && b.policyId) return 1;
+        if (a.carrierId && !b.carrierId) return -1;
+        if (!a.carrierId && b.carrierId) return 1;
+        return (b.priority || 0) - (a.priority || 0);
+      });
+  } else {
+    rules = await prisma.splitRule.findMany({
+      where: {
+        agencyId,
+        producerId,
+        OR: [
+          ...(policyId ? [{ carrierId, policyId }] : []),
+          { carrierId, policyId: null },
+          { carrierId: null, policyId: null },
+        ],
+      },
+      orderBy: [
+        { policyId: 'asc' }, // non-null (specific) sorts before null (general)
+        { carrierId: 'asc' },
+        { priority: 'desc' },
       ],
-    },
-    orderBy: [
-      { policyId: 'asc' },   // non-null (specific) sorts before null (general)
-      { carrierId: 'asc' },
-      { priority: 'desc' },
-    ],
-  });
+    });
+  }
 
   if (!rules.length) {
     return { producerAmount: 0, agencyNet: agencyCommission };

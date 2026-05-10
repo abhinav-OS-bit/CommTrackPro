@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import multer from 'multer';
 import { requireAuth } from '../middleware/auth';
+import { requireActivePlan } from '../middleware/requireActivePlan';
 import prisma from '../lib/prisma';
 import { getAgencyContext } from '../utils/get-agency';
 import { supabaseAdmin } from '../lib/supabase';
@@ -8,6 +9,8 @@ import { extractTextFromPDF, extractTextFromExcel, extractTextFromCSV } from '..
 import { parseStatementWithAI, type ParsedStatement } from '../lib/openai/parser';
 import { calculateSplit } from '../lib/reconciliation/splits';
 import { runReconciliation } from '../lib/reconciliation/engine';
+import { runBackground } from '../utils/background';
+import { sendStatementParsed } from '../lib/email';
 
 const router = Router();
 
@@ -26,7 +29,9 @@ async function processStatementAsync(
   buffer: Buffer,
   fileExt: string,
   carrierId: string | null,
-  agencyId: string
+  agencyId: string,
+  userEmail?: string,
+  fileName?: string
 ) {
   try {
     await prisma.statement.update({
@@ -74,23 +79,33 @@ async function processStatementAsync(
 
     await prisma.statementRow.createMany({ data: rowsData });
 
-    // Auto-match policy numbers to existing policies
-    const rows = await prisma.statementRow.findMany({ where: { statementId } });
+    // Auto-match policy numbers to existing policies.
+    // Use parsed.rows directly — no need to re-query the DB after createMany.
     const policies = await prisma.policy.findMany({
       where: { agencyId, ...(carrierId ? { carrierId } : {}) },
+      select: { id: true, policyNumber: true },
     });
     const policyMap = new Map(policies.map((p) => [p.policyNumber.toLowerCase(), p.id]));
 
-    for (const row of rows) {
-      if (row.parsedPolicyNumber) {
-        const matchId = policyMap.get(row.parsedPolicyNumber.toLowerCase());
+    // Build match updates keyed by rowIndex so we can look up the DB id
+    const matchUpdates: Array<Promise<unknown>> = [];
+    for (const parsedRow of parsed.rows) {
+      if (parsedRow.policyNumber) {
+        const matchId = policyMap.get(parsedRow.policyNumber.toLowerCase());
         if (matchId) {
-          await prisma.statementRow.update({
-            where: { id: row.id },
-            data: { matchedPolicyId: matchId },
-          });
+          matchUpdates.push(
+            prisma.statementRow.updateMany({
+              where: { statementId, rowIndex: parsedRow.rowIndex },
+              data: { matchedPolicyId: matchId },
+            })
+          );
         }
       }
+    }
+
+    // Fan out all match updates in parallel (each is a single indexed query)
+    if (matchUpdates.length > 0) {
+      await Promise.all(matchUpdates);
     }
 
     // Update statement with results
@@ -107,6 +122,16 @@ async function processStatementAsync(
         carrierId: carrierId || null,
       },
     });
+
+    // Send email notification (fire-and-forget)
+    if (userEmail) {
+      sendStatementParsed(userEmail, {
+        fileName: fileName || 'statement',
+        rowCount: parsed.rows.length,
+        carrierName: carrierHint || 'Unknown Carrier',
+        totalAmount,
+      }).catch(() => {}); // swallow errors — email is best-effort
+    }
   } catch (err) {
     console.error('[processStatementAsync]', err);
     await prisma.statement.update({
@@ -187,8 +212,12 @@ router.post(
       });
 
       // Trigger async processing — do NOT make client wait
-      setImmediate(() =>
-        processStatementAsync(statement.id, file.buffer, fileExt, carrierId, ctx.agencyId)
+      runBackground(() =>
+        processStatementAsync(
+          statement.id, file.buffer, fileExt, carrierId, ctx.agencyId,
+          req.user?.email ?? undefined,
+          file.originalname
+        )
       );
 
       res.json({ statementId: statement.id, status: 'processing' });
@@ -402,6 +431,7 @@ router.patch(
 router.post(
   '/:id/confirm',
   requireAuth,
+  requireActivePlan,
   async (req: Request, res: Response): Promise<void> => {
     try {
       const ctx = await getAgencyContext(req, res);
@@ -434,118 +464,149 @@ router.post(
         where: { statementId, reviewStatus: { not: 'SKIPPED' } },
       });
 
+      // 1. Pre-load all needed data
       const matchedPolicyIds = [...new Set(rows.map(r => r.matchedPolicyId).filter(Boolean) as string[])];
       const policies = matchedPolicyIds.length > 0 ? await prisma.policy.findMany({
         where: { id: { in: matchedPolicyIds } },
-        select: { id: true, carrierId: true }
+        select: { id: true, carrierId: true, producerId: true }
       }) : [];
       const policyLookup = new Map(policies.map(p => [p.id, p]));
+
+      // Pre-load ALL split rules for this agency to avoid N+1 inside calculateSplit
+      const splitRules = await prisma.splitRule.findMany({
+        where: { agencyId: ctx.agencyId }
+      });
 
       let transactionsCreated = 0;
       let totalAmount = 0;
 
       const now = new Date();
       const currentPeriod = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+      const statementPeriod = statement.statementPeriod ?? currentPeriod;
+
+      // ── Build transaction payloads + row→transaction pairs ──────────────────
+      // calculateSplit is now synchronous once rules are preloaded, so we use
+      // a plain for-loop (no await) to build the data arrays first.
+      type TxPayload = Parameters<typeof prisma.commissionTransaction.create>[0]['data'];
+      const transactionsToCreate: TxPayload[] = [];
+      // rowId → index into transactionsToCreate, so we can link them after creation
+      const rowToTxIndex = new Map<string, number>();
+      const uniqueCarrierIds = new Set<string>();
 
       for (const row of rows) {
-        // Determine the carrier for this row:
-        // 1. Row's manually selected carrier
-        // 2. Row's matched policy's carrier
-        // 3. Statement's carrier
         const matchedPolicy = row.matchedPolicyId ? policyLookup.get(row.matchedPolicyId) : null;
         const rowCarrierId = row.carrierId || matchedPolicy?.carrierId || statement.carrierId;
-        
+
         if (!rowCarrierId) {
           res.status(400).json({ error: `Row ${row.rowIndex + 1} is missing a carrier.` });
           return;
         }
+        uniqueCarrierIds.add(rowCarrierId);
 
-        // Find producer via matched policy
         const policyId = row.matchedPolicyId || null;
-        let producerId: string | null = null;
+        const producerId = matchedPolicy?.producerId ?? null;
 
-        if (policyId) {
-          const policy = await prisma.policy.findUnique({
-            where: { id: policyId },
-            select: { producerId: true },
-          });
-          producerId = policy?.producerId ?? null;
-        }
-
-        // Calculate split using the split rule engine
+        // calculateSplit is now pure (no await) when rules are preloaded
         const agencyCommission = Number(row.parsedCommission ?? 0);
         const { producerAmount, agencyNet } = await calculateSplit(
           ctx.agencyId,
           rowCarrierId,
           policyId,
           producerId,
-          agencyCommission
+          agencyCommission,
+          splitRules
         );
 
-        const transaction = await prisma.commissionTransaction.create({
-          data: {
-            agencyId: ctx.agencyId,
-            carrierId: rowCarrierId,
-            policyId: policyId,
-            statementId: statement.id,
-            producerId,
-            transactionDate: now,
-            statementPeriod: statement.statementPeriod ?? currentPeriod,
-            paymentType: (row.parsedPaymentType as any) ?? 'RENEWAL',
-            policyNumber: row.parsedPolicyNumber ?? '',
-            insuredName: row.parsedInsuredName ?? '',
-            productType: row.parsedProductType ?? '',
-            premium: row.parsedPremium ?? 0,
-            agencyCommission: row.parsedCommission ?? 0,
-            producerAmount,
-            agencyNet,
-            isReconciled: false,
-          },
-        });
-
-        // Link row to transaction
-        await prisma.statementRow.update({
-          where: { id: row.id },
-          data: { reviewStatus: 'CONFIRMED', transactionId: transaction.id },
+        rowToTxIndex.set(row.id, transactionsToCreate.length);
+        transactionsToCreate.push({
+          agencyId: ctx.agencyId,
+          carrierId: rowCarrierId,
+          policyId,
+          statementId: statement.id,
+          producerId,
+          transactionDate: now,
+          statementPeriod,
+          paymentType: (row.parsedPaymentType as any) ?? 'RENEWAL',
+          policyNumber: row.parsedPolicyNumber ?? '',
+          insuredName: row.parsedInsuredName ?? '',
+          productType: row.parsedProductType ?? '',
+          premium: row.parsedPremium ?? 0,
+          agencyCommission: row.parsedCommission ?? 0,
+          producerAmount,
+          agencyNet,
+          isReconciled: false,
         });
 
         transactionsCreated++;
-        totalAmount += Number(row.parsedCommission ?? 0);
+        totalAmount += agencyCommission;
       }
 
-      // Count skipped rows
-      const skippedCount = await prisma.statementRow.count({
-        where: { statementId, reviewStatus: 'SKIPPED' },
+      // ── Persist everything in one database transaction ────────────────────────
+      // We create each CommissionTransaction individually (createMany can't
+      // return IDs) but batch all of them inside a single $transaction so
+      // it's one round-trip to Postgres and fully atomic.
+      await prisma.$transaction(async (tx) => {
+        // Create all commission transactions and immediately link each
+        // StatementRow.transactionId — this is the critical fix that was missing.
+        for (const row of rows) {
+          const idx = rowToTxIndex.get(row.id);
+          if (idx === undefined) continue;
+          const created = await tx.commissionTransaction.create({
+            data: transactionsToCreate[idx],
+            select: { id: true },
+          });
+          await tx.statementRow.update({
+            where: { id: row.id },
+            data: { transactionId: created.id },
+          });
+        }
+
+        // Bulk-mark non-skipped rows as CONFIRMED
+        await tx.statementRow.updateMany({
+          where: { statementId, reviewStatus: { not: 'SKIPPED' } },
+          data: { reviewStatus: 'CONFIRMED' },
+        });
+
+        // Count skipped rows inside the same transaction for consistency
+        const skippedCount = await tx.statementRow.count({
+          where: { statementId, reviewStatus: 'SKIPPED' },
+        });
+
+        await tx.statement.update({
+          where: { id: statementId },
+          data: {
+            parseStatus: 'CONFIRMED',
+            confirmedRows: transactionsCreated,
+            skippedRows: skippedCount,
+          },
+        });
       });
 
-      // Mark statement as confirmed (irreversible)
-      await prisma.statement.update({
-        where: { id: statementId },
-        data: {
-          parseStatus: 'CONFIRMED',
-          confirmedRows: transactionsCreated,
-          skippedRows: skippedCount,
-        },
-      });
-
-      // Run reconciliation for each unique carrier in the confirmed rows
+      // 3. Run reconciliation for each unique carrier
       let missingPaymentsFound = 0;
-      const statementPeriod = statement.statementPeriod ?? currentPeriod;
-
-      // Collect unique carrier IDs from the confirmed rows
-      const uniqueCarrierIds = new Set<string>();
-      for (const row of rows) {
-        const matchedPolicy = row.matchedPolicyId ? policyLookup.get(row.matchedPolicyId) : null;
-        const cid = row.carrierId || matchedPolicy?.carrierId || statement.carrierId;
-        if (cid) uniqueCarrierIds.add(cid);
+      
+      // Cross-period logic: check last 3 periods
+      const periodsToCheck = [statementPeriod];
+      try {
+        const [year, month] = statementPeriod.split('-').map(Number);
+        for (let i = 1; i <= 2; i++) {
+          const d = new Date(year, month - 1 - i);
+          periodsToCheck.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`);
+        }
+      } catch (e) {
+        console.error('Error generating periods for cross-period reconciliation', e);
       }
 
       for (const cid of uniqueCarrierIds) {
-        try {
-          const result = await runReconciliation(ctx.agencyId, cid, statementPeriod);
-          missingPaymentsFound += result.created;
-        } catch (err) {
-          console.error(`[Reconciliation error for carrier ${cid}]`, err);
+        for (const period of periodsToCheck) {
+          try {
+            const result = await runReconciliation(ctx.agencyId, cid, period);
+            if (period === statementPeriod) {
+              missingPaymentsFound += result.created;
+            }
+          } catch (err) {
+            console.error(`[Reconciliation error for carrier ${cid}, period ${period}]`, err);
+          }
         }
       }
 

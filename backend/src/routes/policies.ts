@@ -1,5 +1,6 @@
 import { Router, Request, Response } from 'express';
-import { requireAuth } from '../middleware/auth';
+import { requireAuth, requireRole } from '../middleware/auth';
+import { requireActivePlan } from '../middleware/requireActivePlan';
 import prisma from '../lib/prisma';
 import { getAgencyContext } from '../utils/get-agency';
 
@@ -72,7 +73,7 @@ router.get('/', requireAuth, async (req: Request, res: Response): Promise<void> 
 });
 
 // ─── POST /api/policies ───────────────────────────────────────────────────────
-router.post('/', requireAuth, async (req: Request, res: Response): Promise<void> => {
+router.post('/', requireAuth, requireRole('ADMIN'), requireActivePlan, async (req: Request, res: Response): Promise<void> => {
   try {
     const ctx = await getAgencyContext(req, res);
     if (!ctx) return;
@@ -201,7 +202,7 @@ router.get('/:id', requireAuth, async (req: Request<{ id: string }>, res: Respon
 });
 
 // ─── PATCH /api/policies/:id ──────────────────────────────────────────────────
-router.patch('/:id', requireAuth, async (req: Request<{ id: string }>, res: Response): Promise<void> => {
+router.patch('/:id', requireAuth, requireRole('ADMIN'), async (req: Request<{ id: string }>, res: Response): Promise<void> => {
   try {
     const ctx = await getAgencyContext(req, res);
     if (!ctx) return;
@@ -248,7 +249,7 @@ router.patch('/:id', requireAuth, async (req: Request<{ id: string }>, res: Resp
 });
 
 // ─── DELETE /api/policies/:id (soft-delete → TERMED) ──────────────────────────
-router.delete('/:id', requireAuth, async (req: Request<{ id: string }>, res: Response): Promise<void> => {
+router.delete('/:id', requireAuth, requireRole('ADMIN'), async (req: Request<{ id: string }>, res: Response): Promise<void> => {
   try {
     const ctx = await getAgencyContext(req, res);
     if (!ctx) return;
