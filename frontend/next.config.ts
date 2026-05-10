@@ -10,6 +10,16 @@ const nextConfig: NextConfig = {
     NEXT_PUBLIC_API_URL: process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000",
   },
 
+  async rewrites() {
+    return [
+      {
+        source: '/backend-api/:path*',
+        // We will use a new env variable BACKEND_API_URL for the real IP
+        destination: `${process.env.BACKEND_API_URL ?? 'http://140.245.206.163:5051'}/:path*`,
+      },
+    ];
+  },
+
   // Tree-shake heavy icon/component libraries for smaller bundles
   experimental: {
     optimizePackageImports: [
