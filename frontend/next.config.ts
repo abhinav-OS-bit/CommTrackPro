@@ -10,6 +10,21 @@ const nextConfig: NextConfig = {
     NEXT_PUBLIC_API_URL: process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000",
   },
 
+  async redirects() {
+    return [
+      {
+        source: '/login',
+        destination: '/?auth=login',
+        permanent: false,
+      },
+      {
+        source: '/signup',
+        destination: '/?auth=signup',
+        permanent: false,
+      },
+    ];
+  },
+
   async rewrites() {
     return [
       {

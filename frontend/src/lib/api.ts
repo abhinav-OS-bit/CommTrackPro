@@ -11,8 +11,7 @@ const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
 
 async function getAuthHeaders(): Promise<HeadersInit> {
   const supabase = createClient();
-  // Use getUser() for security, getSession() for token
-  const { data: { user } } = await supabase.auth.getUser();
+  // Use getSession() for token (faster than getUser() which makes a network request)
   const { data: { session } } = await supabase.auth.getSession();
 
   const headers: HeadersInit = {
@@ -63,6 +62,10 @@ export interface MeResponse {
   agencyId: string;
   role: string;
   missingCount: number;
+  onboardingCompleted: boolean;
+  planTier: string;
+  trialEndsAt: string | null;
+  upcomingRenewals7d: number;
 }
 
 export interface OnboardingStep {

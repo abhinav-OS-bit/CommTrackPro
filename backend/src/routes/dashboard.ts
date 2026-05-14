@@ -111,9 +111,9 @@ router.get('/', requireAuth, async (req: Request, res: Response): Promise<void> 
       ),
       // 10. Coverage Stats
       Promise.all([
-        prisma.statement.findMany({
+        prisma.statement.groupBy({
+          by: ['carrierId'],
           where: { agencyId, statementPeriod: currentPeriod, parseStatus: 'CONFIRMED' },
-          select: { carrierId: true },
         }),
         prisma.carrier.count({ where: { agencyId, isArchived: false } }),
       ]),
@@ -124,8 +124,8 @@ router.get('/', requireAuth, async (req: Request, res: Response): Promise<void> 
     const missingCommissionsCount = (missingOpen as any)._count._all as number;
 
     // Coverage calculation
-    const [confirmedStatements, totalCarriers] = coverageStats as [any[], number];
-    const uniqueCarriersWithStatements = new Set(confirmedStatements.map((s) => s.carrierId)).size;
+    const [confirmedCarriers, totalCarriers] = coverageStats as [any[], number];
+    const uniqueCarriersWithStatements = confirmedCarriers.length;
 
     res.json({
       commissionsThisMonth: Number(commissionsThisMonth._sum.agencyCommission ?? 0),

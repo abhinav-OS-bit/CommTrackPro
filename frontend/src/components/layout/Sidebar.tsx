@@ -19,6 +19,7 @@ import {
   DollarSign,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
+import { useUser } from '@/hooks/useUser';
 
 interface NavItem {
   label: string;
@@ -42,11 +43,9 @@ const bottomItems = [
   { label: 'Settings', href: '/settings', icon: Settings },
 ] as const;
 
-interface SidebarProps {
-  missingCount?: number;
-}
-
-export function Sidebar({ missingCount = 0 }: SidebarProps) {
+export function Sidebar() {
+  const { data: user } = useUser();
+  const missingCount = user?.missingCount ?? 0;
   const pathname = usePathname();
   const { sidebarOpen, setSidebarOpen } = useUIStore();
 

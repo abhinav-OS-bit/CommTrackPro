@@ -25,6 +25,20 @@ declare global {
  * Middleware: verify Supabase JWT from Authorization header.
  * Attaches req.user = { id, email } on success; returns 401 on failure.
  */
+// Simple in-memory cache for auth sessions to avoid redundant Supabase network calls
+const authCache = new Map<string, { user: any; expires: number }>();
+const CACHE_TTL = 60 * 1000; // 1 minute
+
+// Cleanup expired entries every 5 minutes
+setInterval(() => {
+  const now = Date.now();
+  for (const [token, data] of authCache.entries()) {
+    if (data.expires <= now) {
+      authCache.delete(token);
+    }
+  }
+}, 5 * 60 * 1000).unref();
+
 export async function requireAuth(
   req: Request,
   res: Response,
@@ -38,6 +52,13 @@ export async function requireAuth(
 
   const token = header.slice(7);
 
+  // Check cache first
+  const cached = authCache.get(token);
+  if (cached && cached.expires > Date.now()) {
+    req.user = cached.user;
+    return next();
+  }
+
   const supabase = createClient(
     process.env.SUPABASE_URL!,
     process.env.SUPABASE_ANON_KEY!
@@ -50,11 +71,15 @@ export async function requireAuth(
     return;
   }
 
-  req.user = {
+  const user = {
     id: data.user.id,
     email: data.user.email,
   };
 
+  // Cache the result
+  authCache.set(token, { user, expires: Date.now() + CACHE_TTL });
+
+  req.user = user;
   next();
 }
 

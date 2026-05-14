@@ -487,10 +487,9 @@ router.post(
       // ── Build transaction payloads + row→transaction pairs ──────────────────
       // calculateSplit is now synchronous once rules are preloaded, so we use
       // a plain for-loop (no await) to build the data arrays first.
-      type TxPayload = Parameters<typeof prisma.commissionTransaction.create>[0]['data'];
-      const transactionsToCreate: TxPayload[] = [];
-      // rowId → index into transactionsToCreate, so we can link them after creation
-      const rowToTxIndex = new Map<string, number>();
+      // ── Build transaction payloads + row→transaction pairs ──────────────────
+      const transactionsToCreate: any[] = [];
+      const rowToTxMapping: { rowId: string; txId: string }[] = [];
       const uniqueCarrierIds = new Set<string>();
 
       for (const row of rows) {
@@ -506,7 +505,6 @@ router.post(
         const policyId = row.matchedPolicyId || null;
         const producerId = matchedPolicy?.producerId ?? null;
 
-        // calculateSplit is now pure (no await) when rules are preloaded
         const agencyCommission = Number(row.parsedCommission ?? 0);
         const { producerAmount, agencyNet } = await calculateSplit(
           ctx.agencyId,
@@ -517,8 +515,11 @@ router.post(
           splitRules
         );
 
-        rowToTxIndex.set(row.id, transactionsToCreate.length);
+        const txId = crypto.randomUUID();
+        rowToTxMapping.push({ rowId: row.id, txId });
+        
         transactionsToCreate.push({
+          id: txId,
           agencyId: ctx.agencyId,
           carrierId: rowCarrierId,
           policyId,
@@ -542,32 +543,30 @@ router.post(
       }
 
       // ── Persist everything in one database transaction ────────────────────────
-      // We create each CommissionTransaction individually (createMany can't
-      // return IDs) but batch all of them inside a single $transaction so
-      // it's one round-trip to Postgres and fully atomic.
       await prisma.$transaction(async (tx) => {
-        // Create all commission transactions and immediately link each
-        // StatementRow.transactionId — this is the critical fix that was missing.
-        for (const row of rows) {
-          const idx = rowToTxIndex.get(row.id);
-          if (idx === undefined) continue;
-          const created = await tx.commissionTransaction.create({
-            data: transactionsToCreate[idx],
-            select: { id: true },
-          });
-          await tx.statementRow.update({
-            where: { id: row.id },
-            data: { transactionId: created.id },
+        // 1. Bulk create transactions (ONE query)
+        if (transactionsToCreate.length > 0) {
+          await tx.commissionTransaction.createMany({
+            data: transactionsToCreate,
           });
         }
 
-        // Bulk-mark non-skipped rows as CONFIRMED
+        // 2. Link each StatementRow to its transactionId
+        // While still sequential, this is 1 write per row instead of 2, 
+        // and doesn't wait for the transaction creation response each time.
+        for (const { rowId, txId } of rowToTxMapping) {
+          await tx.statementRow.update({
+            where: { id: rowId },
+            data: { transactionId: txId },
+          });
+        }
+
+        // 3. Bulk-mark non-skipped rows as CONFIRMED
         await tx.statementRow.updateMany({
           where: { statementId, reviewStatus: { not: 'SKIPPED' } },
           data: { reviewStatus: 'CONFIRMED' },
         });
 
-        // Count skipped rows inside the same transaction for consistency
         const skippedCount = await tx.statementRow.count({
           where: { statementId, reviewStatus: 'SKIPPED' },
         });
@@ -580,12 +579,12 @@ router.post(
             skippedRows: skippedCount,
           },
         });
+      }, {
+        timeout: 30000 // 30s timeout for large statements
       });
 
-      // 3. Run reconciliation for each unique carrier
+      // 3. Run reconciliation for each unique carrier in parallel
       let missingPaymentsFound = 0;
-      
-      // Cross-period logic: check last 3 periods
       const periodsToCheck = [statementPeriod];
       try {
         const [year, month] = statementPeriod.split('-').map(Number);
@@ -594,21 +593,27 @@ router.post(
           periodsToCheck.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`);
         }
       } catch (e) {
-        console.error('Error generating periods for cross-period reconciliation', e);
+        console.error('Error generating periods', e);
       }
 
-      for (const cid of uniqueCarrierIds) {
+      // Process carriers in parallel, then sum up findings
+      const reconciliationPromises = Array.from(uniqueCarrierIds).map(async (cid) => {
+        let carrierFound = 0;
         for (const period of periodsToCheck) {
           try {
             const result = await runReconciliation(ctx.agencyId, cid, period);
             if (period === statementPeriod) {
-              missingPaymentsFound += result.created;
+              carrierFound += result.created;
             }
           } catch (err) {
-            console.error(`[Reconciliation error for carrier ${cid}, period ${period}]`, err);
+            console.error(`Reconciliation error for ${cid}`, err);
           }
         }
-      }
+        return carrierFound;
+      });
+
+      const counts = await Promise.all(reconciliationPromises);
+      missingPaymentsFound = counts.reduce((a, b) => a + b, 0);
 
       res.json({
         transactionsCreated,

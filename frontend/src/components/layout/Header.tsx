@@ -12,12 +12,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Menu, User, CreditCard, LogOut, ChevronDown, Bell } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-
-interface HeaderProps {
-  userEmail?: string;
-  userName?: string;
-  upcomingRenewals?: number;
-}
+import { useUser } from '@/hooks/useUser';
 
 const pageTitles: Record<string, string> = {
   dashboard: 'Dashboard',
@@ -31,7 +26,11 @@ const pageTitles: Record<string, string> = {
   settings: 'Settings',
 };
 
-export function Header({ userEmail, userName, upcomingRenewals = 0 }: HeaderProps) {
+export function Header() {
+  const { data: user } = useUser();
+  const userEmail = user?.email;
+  const userName = user?.name;
+  const upcomingRenewals = user?.upcomingRenewals7d ?? 0;
   const router = useRouter();
   const pathname = usePathname();
   const { toggleSidebar } = useUIStore();

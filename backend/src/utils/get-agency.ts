@@ -7,6 +7,15 @@ import type { Request, Response } from 'express';
  * Sends a 404 response and returns null if the user is not found.
  */
 export async function getAgencyContext(req: Request, res: Response) {
+  // If requireRole() was used upstream, we already have the context.
+  if (req.dbUser) {
+    return {
+      userId: req.dbUser.userId,
+      agencyId: req.dbUser.agencyId,
+      planTier: req.dbUser.planTier,
+    };
+  }
+
   const dbUser = await prisma.user.findUnique({
     where: { authId: req.user.id },
     select: {

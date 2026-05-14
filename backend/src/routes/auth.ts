@@ -34,23 +34,22 @@ router.get('/me', requireAuth, async (req: Request, res: Response): Promise<void
       return;
     }
 
-    // Fan out badge counts in parallel
+    // Fan out badge counts in a single efficient SQL query
     const now = new Date();
     const in7Days = new Date();
     in7Days.setDate(in7Days.getDate() + 7);
 
-    const [missingCount, upcomingRenewals7d] = await Promise.all([
-      prisma.missingPayment.count({
-        where: { agencyId: dbUser.agencyId, status: 'OPEN' },
-      }),
-      prisma.policy.count({
-        where: {
-          agencyId: dbUser.agencyId,
-          status: 'ACTIVE',
-          renewalDate: { gte: now, lte: in7Days },
-        },
-      }),
-    ]);
+    const counts = await prisma.$queryRawUnsafe<Array<{ missing_count: string; renewal_count: string }>>(
+      `SELECT 
+        (SELECT COUNT(*)::text FROM "MissingPayment" WHERE "agencyId" = $1 AND "status" = 'OPEN') as missing_count,
+        (SELECT COUNT(*)::text FROM "Policy" WHERE "agencyId" = $1 AND "status" = 'ACTIVE' AND "renewalDate" >= $2 AND "renewalDate" <= $3) as renewal_count`,
+      dbUser.agencyId,
+      now,
+      in7Days
+    );
+
+    const missingCount = Number(counts[0]?.missing_count ?? 0);
+    const upcomingRenewals7d = Number(counts[0]?.renewal_count ?? 0);
 
     res.json({
       name: dbUser.name,

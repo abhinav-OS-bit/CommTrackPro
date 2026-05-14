@@ -6,12 +6,14 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { createOnboarding } from '@/lib/api';
+import { useUser } from '@/hooks/useUser';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { Loader2, Rocket } from 'lucide-react';
 import { toast } from 'sonner';
+import { useEffect } from 'react';
 
 const onboardingSchema = z.object({
   agencyName: z.string().min(2, 'Agency name must be at least 2 characters'),
@@ -22,7 +24,15 @@ type OnboardingForm = z.infer<typeof onboardingSchema>;
 
 export default function OnboardingPage() {
   const router = useRouter();
+  const { data: user, isLoading: isUserLoading } = useUser();
   const [error, setError] = useState<string | null>(null);
+
+  // If user already exists, skip onboarding and go to dashboard
+  useEffect(() => {
+    if (user) {
+      router.push('/dashboard');
+    }
+  }, [user, router]);
 
   const {
     register,
@@ -45,6 +55,14 @@ export default function OnboardingPage() {
       toast.error(message);
     }
   };
+
+  if (isUserLoading || user) {
+    return (
+      <div className="min-h-screen bg-slate-950 flex items-center justify-center">
+        <Loader2 className="w-8 h-8 text-blue-600 animate-spin" />
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-slate-950 flex items-center justify-center p-4">
