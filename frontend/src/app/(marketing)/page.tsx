@@ -6,6 +6,7 @@ import PricingSection from './components/PricingSection';
 import ContactSection from './components/ContactSection';
 import Footer from './components/Footer';
 import AuthModal from './components/AuthModal';
+import { Suspense } from 'react';
 
 export default function MarketingPage() {
   return (
@@ -19,7 +20,9 @@ export default function MarketingPage() {
         <ContactSection />
       </main>
       <Footer />
-      <AuthModal />
+      <Suspense fallback={null}>
+        <AuthModal />
+      </Suspense>
     </>
   );
 }

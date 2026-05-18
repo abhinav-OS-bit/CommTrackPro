@@ -14,6 +14,7 @@ import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle }
 import { Loader2, Rocket } from 'lucide-react';
 import { toast } from 'sonner';
 import { useEffect } from 'react';
+import QueryProvider from '@/components/providers/QueryProvider';
 
 const onboardingSchema = z.object({
   agencyName: z.string().min(2, 'Agency name must be at least 2 characters'),
@@ -22,7 +23,7 @@ const onboardingSchema = z.object({
 
 type OnboardingForm = z.infer<typeof onboardingSchema>;
 
-export default function OnboardingPage() {
+function OnboardingFormContent() {
   const router = useRouter();
   const { data: user, isLoading: isUserLoading } = useUser();
   const [error, setError] = useState<string | null>(null);
@@ -130,5 +131,13 @@ export default function OnboardingPage() {
         </form>
       </Card>
     </div>
+  );
+}
+
+export default function OnboardingPage() {
+  return (
+    <QueryProvider>
+      <OnboardingFormContent />
+    </QueryProvider>
   );
 }
