@@ -35,11 +35,12 @@ export interface ParsedStatement {
 export async function parseStatementWithAI(
   textContent: string,
   fileType: string,
-  carrierHint?: string
+  carrierHint?: string,
+  imageBuffer?: Buffer
 ): Promise<ParsedStatement> {
   const systemPrompt = `You are an expert insurance commission statement parser.
 Your job is to extract structured data from insurance carrier commission statements.
-These statements come in many different formats — PDFs, Excel exports, CSV files.
+These statements come in many different formats — PDFs, Excel exports, CSV files, or images.
 
 You must extract:
 1. The carrier/insurance company name
@@ -63,7 +64,32 @@ Assign a confidence score 0.0–1.0 for each row:
 
 Return ONLY valid JSON matching the schema. No explanation, no markdown, no code blocks.`;
 
-  const userPrompt = `Parse this insurance commission statement.
+  const isImage = ['.jpg', '.jpeg', '.png'].includes(fileType.toLowerCase());
+
+  const userPrompt = isImage
+    ? `Parse this insurance commission statement from the uploaded image.
+${carrierHint ? `Hint: this statement is from carrier "${carrierHint}"` : ''}
+
+Return JSON in exactly this format:
+{
+  "carrierName": string | null,
+  "statementPeriod": "YYYY-MM" | null,
+  "totalAmount": number | null,
+  "rows": [
+    {
+      "rowIndex": 0,
+      "policyNumber": string | null,
+      "insuredName": string | null,
+      "productType": string | null,
+      "premium": number | null,
+      "commissionAmount": number | null,
+      "paymentType": "NEW_BUSINESS"|"RENEWAL"|"BONUS"|"OVERRIDE"|"CHARGEBACK"|"ADJUSTMENT"|null,
+      "effectiveDate": "YYYY-MM-DD" | null,
+      "confidenceScore": number
+    }
+  ]
+}`
+    : `Parse this insurance commission statement.
 ${carrierHint ? `Hint: this statement is from carrier "${carrierHint}"` : ''}
 
 Statement content:
@@ -91,12 +117,37 @@ Return JSON in exactly this format:
   ]
 }`;
 
-  const response = await openai.chat.completions.create({
-    model: 'gpt-4o',
-    messages: [
+  let messages: any[] = [];
+  if (isImage && imageBuffer) {
+    const mimeType = fileType.toLowerCase() === '.png' ? 'image/png' : 'image/jpeg';
+    const base64Image = imageBuffer.toString('base64');
+    const imageUrl = `data:${mimeType};base64,${base64Image}`;
+
+    messages = [
+      { role: 'system', content: systemPrompt },
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: userPrompt },
+          {
+            type: 'image_url',
+            image_url: {
+              url: imageUrl,
+            },
+          },
+        ],
+      },
+    ];
+  } else {
+    messages = [
       { role: 'system', content: systemPrompt },
       { role: 'user', content: userPrompt },
-    ],
+    ];
+  }
+
+  const response = await openai.chat.completions.create({
+    model: 'gpt-4o',
+    messages,
     temperature: 0.1,
     response_format: { type: 'json_object' },
     max_tokens: 4000,

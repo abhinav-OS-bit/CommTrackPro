@@ -586,11 +586,18 @@ router.post(
 
       // Also send email to producer if they have one (fire-and-forget, after response)
       if (producer.email) {
-        sendProducerStatementReady(producer.email, {
-          producerName: producer.name,
-          period: statementData.period,
-          totalCommission: totals.producerAmount,
-        }).catch(() => {});
+        sendProducerStatementReady(
+          producer.email,
+          {
+            producerName: producer.name,
+            period: statementData.period,
+            totalCommission: totals.producerAmount,
+          },
+          {
+            filename: `producer-statement-${producer.name.replace(/\s+/g, '-')}-${period}.pdf`,
+            content: pdfBuffer,
+          }
+        ).catch(() => {});
       }
     } catch (err) {
       console.error('[POST /api/producers/:id/statement/send]', err);

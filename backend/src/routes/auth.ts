@@ -19,6 +19,7 @@ router.get('/me', requireAuth, async (req: Request, res: Response): Promise<void
         email: true,
         agencyId: true,
         role: true,
+        notificationPrefs: true,
         agency: {
           select: {
             onboardingCompleted: true,
@@ -57,6 +58,7 @@ router.get('/me', requireAuth, async (req: Request, res: Response): Promise<void
       agencyId: dbUser.agencyId,
       role: dbUser.role,
       missingCount,
+      notificationPrefs: dbUser.notificationPrefs || { weeklySummary: true, renewalAlerts: true, paymentAlerts: true },
       onboardingCompleted: dbUser.agency.onboardingCompleted,
       planTier: dbUser.agency.planTier,
       trialEndsAt: dbUser.agency.trialEndsAt?.toISOString() ?? null,
@@ -68,5 +70,40 @@ router.get('/me', requireAuth, async (req: Request, res: Response): Promise<void
   }
 });
 
-export default router;
+/**
+ * PATCH /api/auth/profile
+ * Updates the user's profile and notification preferences.
+ */
+router.patch('/profile', requireAuth, async (req: Request, res: Response): Promise<void> => {
+  try {
+    const { name, notificationPrefs } = req.body;
+    
+    const dbUser = await prisma.user.findUnique({
+      where: { authId: req.user.id },
+    });
+    
+    if (!dbUser) {
+      res.status(404).json({ error: 'User not found' });
+      return;
+    }
 
+    const updated = await prisma.user.update({
+      where: { id: dbUser.id },
+      data: {
+        ...(name ? { name } : {}),
+        ...(notificationPrefs ? { notificationPrefs } : {}),
+      },
+      select: {
+        name: true,
+        notificationPrefs: true,
+      }
+    });
+
+    res.json(updated);
+  } catch (err) {
+    console.error('[PATCH /api/auth/profile]', err);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+export default router;

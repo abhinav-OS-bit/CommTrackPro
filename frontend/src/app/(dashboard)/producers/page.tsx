@@ -40,7 +40,7 @@ export default function ProducersPage() {
           </p>
         </div>
         <Link href="/producers/new">
-          <Button>
+          <Button data-tour="producers-add-btn">
             <Plus className="h-4 w-4 mr-2" />
             Add Producer
           </Button>
@@ -48,7 +48,7 @@ export default function ProducersPage() {
       </div>
 
       {/* Table */}
-      <div className="border border-slate-200 rounded-xl bg-white shadow-sm overflow-hidden">
+      <div data-tour="producers-table" className="border border-slate-200 rounded-xl bg-white shadow-sm overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead>

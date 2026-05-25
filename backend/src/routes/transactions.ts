@@ -150,18 +150,20 @@ router.get('/export', requireAuth, async (req: Request, res: Response): Promise<
         producer: { select: { id: true, name: true } },
       },
       orderBy: { transactionDate: 'desc' },
-      take: 5000, // safety cap
+      take: 10000, // safety cap increased
     });
+
+    const dateStr = new Date().toISOString().split('T')[0];
 
     if (format === 'excel') {
       const buffer = transactionsToExcel(transactions as any);
       res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-      res.setHeader('Content-Disposition', 'attachment; filename="commissions.xlsx"');
+      res.setHeader('Content-Disposition', `attachment; filename="commissions-${dateStr}.xlsx"`);
       res.send(buffer);
     } else {
       const csv = transactionsToCSV(transactions as any);
       res.setHeader('Content-Type', 'text/csv');
-      res.setHeader('Content-Disposition', 'attachment; filename="commissions.csv"');
+      res.setHeader('Content-Disposition', `attachment; filename="commissions-${dateStr}.csv"`);
       res.send(csv);
     }
   } catch (err) {

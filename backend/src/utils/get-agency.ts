@@ -1,5 +1,6 @@
 import prisma from '../lib/prisma';
 import type { Request, Response } from 'express';
+import type { PlanTier } from '@prisma/client';
 
 /**
  * Shared helper: look up the DB User from req.user.id (Supabase auth ID)
@@ -12,7 +13,7 @@ export async function getAgencyContext(req: Request, res: Response) {
     return {
       userId: req.dbUser.userId,
       agencyId: req.dbUser.agencyId,
-      planTier: req.dbUser.planTier,
+      planTier: req.dbUser.planTier as PlanTier,
     };
   }
 
@@ -33,6 +34,6 @@ export async function getAgencyContext(req: Request, res: Response) {
   return {
     userId: dbUser.id,
     agencyId: dbUser.agencyId,
-    planTier: dbUser.agency.planTier,
+    planTier: dbUser.agency.planTier as PlanTier,
   };
 }

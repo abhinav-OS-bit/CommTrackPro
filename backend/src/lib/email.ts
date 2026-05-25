@@ -114,6 +114,10 @@ export async function sendProducerStatementReady(
     producerName: string;
     period: string;
     totalCommission: number;
+  },
+  attachment?: {
+    filename: string;
+    content: Buffer;
   }
 ) {
   try {
@@ -129,11 +133,96 @@ export async function sendProducerStatementReady(
           <li><strong>Period:</strong> ${data.period}</li>
           <li><strong>Total Commission:</strong> $${data.totalCommission.toFixed(2)}</li>
         </ul>
+        <p>Please find your detailed PDF statement attached to this email.</p>
         <p>Please contact your agency administrator if you have any questions.</p>
       `,
+      ...(attachment && {
+        attachments: [
+          {
+            filename: attachment.filename,
+            content: attachment.content,
+          },
+        ],
+      }),
     });
   } catch (err) {
     console.error('[Email Service] Failed to send producer statement notification', err);
+  }
+}
+
+/**
+ * Sends a welcome email upon signup.
+ */
+export async function sendWelcomeEmail(email: string, name: string) {
+  try {
+    await resend.emails.send({
+      from: `CommTrack Pro <${fromEmail}>`,
+      to: email,
+      subject: 'Welcome to CommTrack Pro!',
+      html: `
+        <h1>Welcome, ${name}!</h1>
+        <p>Thank you for joining CommTrack Pro. We are excited to help you streamline your commission tracking.</p>
+        <p>To get started, please set up your agency profile and add your first carrier.</p>
+        <p><a href="${frontendUrl}/dashboard">Go to Dashboard</a></p>
+      `,
+    });
+  } catch (err) {
+    console.error('[Email Service] Failed to send welcome email', err);
+  }
+}
+
+/**
+ * Sends a payment failed notification.
+ */
+export async function sendPaymentFailed(email: string) {
+  try {
+    await resend.emails.send({
+      from: `CommTrack Pro <${fromEmail}>`,
+      to: email,
+      subject: 'Action Required: Subscription Payment Failed',
+      html: `
+        <h1>Payment Failed</h1>
+        <p>We were unable to process the payment for your CommTrack Pro subscription.</p>
+        <p>Please update your billing information to ensure uninterrupted access to your account.</p>
+        <p><a href="${frontendUrl}/settings?tab=billing">Update Billing Info</a></p>
+      `,
+    });
+  } catch (err) {
+    console.error('[Email Service] Failed to send payment failed email', err);
+  }
+}
+
+/**
+ * Sends an email when a new missing payment is detected.
+ */
+export async function sendMissingPaymentDetected(
+  email: string,
+  data: {
+    policyNumber: string;
+    insuredName: string;
+    expectedAmount: number;
+    carrierName: string;
+  }
+) {
+  try {
+    await resend.emails.send({
+      from: `CommTrack Pro <${fromEmail}>`,
+      to: email,
+      subject: `Missing Payment Detected: ${data.carrierName} - ${data.policyNumber}`,
+      html: `
+        <h1>Missing Payment Alert</h1>
+        <p>We detected a missing or underpaid commission for the following policy:</p>
+        <ul>
+          <li><strong>Carrier:</strong> ${data.carrierName}</li>
+          <li><strong>Policy #:</strong> ${data.policyNumber}</li>
+          <li><strong>Insured:</strong> ${data.insuredName}</li>
+          <li><strong>Expected Amount:</strong> $${data.expectedAmount.toFixed(2)}</li>
+        </ul>
+        <p><a href="${frontendUrl}/missing-payments">View Missing Payments</a></p>
+      `,
+    });
+  } catch (err) {
+    console.error('[Email Service] Failed to send missing payment email', err);
   }
 }
 

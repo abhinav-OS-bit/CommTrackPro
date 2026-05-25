@@ -48,8 +48,7 @@ async function processStatementAsync(
     } else if (fileExt === '.csv') {
       textContent = extractTextFromCSV(buffer);
     } else {
-      // Images — can't OCR without additional setup; mark for manual review
-      textContent = 'Image file — manual review required';
+      textContent = 'Image file — parsing via Vision';
     }
 
     // Get carrier name hint if carrierId provided
@@ -60,7 +59,12 @@ async function processStatementAsync(
     }
 
     // Parse with AI
-    const parsed: ParsedStatement = await parseStatementWithAI(textContent, fileExt, carrierHint);
+    const parsed: ParsedStatement = await parseStatementWithAI(
+      textContent,
+      fileExt,
+      carrierHint,
+      ['.jpg', '.jpeg', '.png'].includes(fileExt.toLowerCase()) ? buffer : undefined
+    );
 
     // Create StatementRow records
     const rowsData = parsed.rows.map((row) => ({

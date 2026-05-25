@@ -17,15 +17,13 @@ model Agency {
   city                String?
   state               String?
   zip                 String?
-  planTier            PlanTier  @default(TRIAL)
-  stripeCustomerId    String?   @unique
-  stripeSubId         String?   @unique
-  trialEndsAt         DateTime?
-  isActive            Boolean   @default(true)
-  onboardingCompleted Boolean   @default(false)
-  paddleCustomerId    String?   @unique
-  paddleSubId         String?   @unique
-  createdAt           DateTime  @default(now())
+  planTier               PlanTier  @default(TRIAL)
+  lemonSqueezyCustomerId String?   @unique
+  lemonSqueezySubId      String?   @unique
+  trialEndsAt            DateTime?
+  isActive               Boolean   @default(true)
+  onboardingCompleted    Boolean   @default(false)
+  createdAt              DateTime  @default(now())
   updatedAt           DateTime  @updatedAt
 
   users            User[]

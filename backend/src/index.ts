@@ -8,6 +8,7 @@ import express from 'express';
 import cors from 'cors';
 import morgan from 'morgan';
 import apiRouter from './routes';
+import webhooksRouter from './routes/webhooks';
 
 const app = express();
 const PORT = process.env.PORT ?? 4000;
@@ -23,6 +24,10 @@ app.use(
     allowedHeaders: ['Content-Type', 'Authorization'],
   })
 );
+
+// We need raw body for webhooks BEFORE express.json()
+app.use('/api/webhooks', webhooksRouter);
+
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true }));
 

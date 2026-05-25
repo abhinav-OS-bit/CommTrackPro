@@ -136,15 +136,17 @@ export default function PoliciesPage() {
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <h1 className="text-2xl font-bold text-slate-900">Policies</h1>
         <div className="flex items-center gap-2">
-          <ExportButton onExportCSV={handleExportCSV} />
-          <Button onClick={() => router.push('/policies/new')}>
+          <div data-tour="policies-export-btn">
+            <ExportButton onExportCSV={handleExportCSV} />
+          </div>
+          <Button data-tour="policies-add-btn" onClick={() => router.push('/policies/new')}>
             <Plus className="mr-2 h-4 w-4" /> Add Policy
           </Button>
         </div>
       </div>
 
       {/* Filter bar */}
-      <div className="flex flex-wrap items-center gap-3 bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+      <div data-tour="policies-filters" className="flex flex-wrap items-center gap-3 bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
         <div className="relative flex-1 min-w-[200px] max-w-sm">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
           <Input
@@ -212,24 +214,26 @@ export default function PoliciesPage() {
       </div>
 
       {/* Data Table */}
-      <DataTable<Policy>
-        data={data?.data ?? []}
-        columns={columns}
-        loading={isLoading}
-        emptyMessage="No policies found. Add your first policy or adjust your filters."
-        onRowClick={(row) => router.push(`/policies/${row.id}`)}
-        stickyHeader
-        pagination={
-          data
-            ? {
-                page: data.page,
-                pageSize: data.pageSize,
-                total: data.total,
-                onChange: setPage,
-              }
-            : undefined
-        }
-      />
+      <div data-tour="policies-table">
+        <DataTable<Policy>
+          data={data?.data ?? []}
+          columns={columns}
+          loading={isLoading}
+          emptyMessage="No policies found. Add your first policy or adjust your filters."
+          onRowClick={(row) => router.push(`/policies/${row.id}`)}
+          stickyHeader
+          pagination={
+            data
+              ? {
+                  page: data.page,
+                  pageSize: data.pageSize,
+                  total: data.total,
+                  onChange: setPage,
+                }
+              : undefined
+          }
+        />
+      </div>
     </div>
   );
 }

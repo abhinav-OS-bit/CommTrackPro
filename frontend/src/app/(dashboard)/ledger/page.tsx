@@ -140,7 +140,7 @@ export default function LedgerPage() {
             Immutable record of all confirmed commission transactions
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div data-tour="ledger-export-btns" className="flex items-center gap-2">
           <Button
             variant="outline"
             size="sm"
@@ -161,7 +161,7 @@ export default function LedgerPage() {
       </div>
 
       {/* Filter bar */}
-      <div className="flex flex-wrap items-center gap-3">
+      <div data-tour="ledger-filters" className="flex flex-wrap items-center gap-3">
         <div className="relative">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
           <Input
@@ -232,7 +232,7 @@ export default function LedgerPage() {
       </div>
 
       {/* Table */}
-      <div className="w-full overflow-hidden border border-slate-200 rounded-xl bg-white shadow-sm">
+      <div data-tour="ledger-table" className="w-full overflow-hidden border border-slate-200 rounded-xl bg-white shadow-sm">
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead>

@@ -4,6 +4,11 @@ import prisma from '../lib/prisma';
 import { getAgencyContext } from '../utils/get-agency';
 import { PLAN_LIMITS } from '../utils/plan-limits';
 import type { PlanTier } from '@prisma/client';
+import { lemonSqueezySetup, createCheckout } from '@lemonsqueezy/lemonsqueezy.js';
+
+lemonSqueezySetup({
+  apiKey: process.env.LEMON_SQUEEZY_API_KEY || '',
+});
 
 const router = Router();
 
@@ -13,9 +18,9 @@ const router = Router();
  */
 const PLAN_PRICING: Record<PlanTier, { monthly: number; annual: number }> = {
   TRIAL:      { monthly: 0,    annual: 0 },
-  SOLO:       { monthly: 49,   annual: 470 },
-  AGENCY:     { monthly: 99,   annual: 950 },
-  AGENCY_PRO: { monthly: 199,  annual: 1910 },
+  SOLO:       { monthly: 149,  annual: 1490 },
+  AGENCY:     { monthly: 299,  annual: 2990 },
+  AGENCY_PRO: { monthly: 399,  annual: 3990 },
   ENTERPRISE: { monthly: 499,  annual: 4790 },
 };
 
@@ -33,8 +38,8 @@ router.get('/', requireAuth, async (req: Request, res: Response): Promise<void> 
       select: {
         planTier: true,
         trialEndsAt: true,
-        stripeCustomerId: true,
-        stripeSubId: true,
+        lemonSqueezyCustomerId: true,
+        lemonSqueezySubId: true,
         createdAt: true,
       },
     });
@@ -70,7 +75,7 @@ router.get('/', requireAuth, async (req: Request, res: Response): Promise<void> 
       currentPlan: agency.planTier,
       trialEndsAt: agency.trialEndsAt?.toISOString() ?? null,
       memberSince: agency.createdAt.toISOString(),
-      hasPaymentMethod: !!(agency.stripeCustomerId || agency.stripeSubId),
+      hasPaymentMethod: !!(agency.lemonSqueezyCustomerId || agency.lemonSqueezySubId),
       usage: {
         carriers: { used: carrierCount, limit: limits.maxCarriers === Infinity ? null : limits.maxCarriers },
         producers: { used: producerCount, limit: limits.maxProducers === Infinity ? null : limits.maxProducers },
@@ -85,12 +90,11 @@ router.get('/', requireAuth, async (req: Request, res: Response): Promise<void> 
 });
 
 /**
- * POST /api/billing/change-plan
- * Placeholder for plan change. In production this would create/update a
- * Stripe subscription. For now it just updates the DB directly.
+ * POST /api/billing/checkout
+ * Generates a Lemon Squeezy checkout URL for the specified plan.
  */
 router.post(
-  '/change-plan',
+  '/checkout',
   requireAuth,
   requireRole('ADMIN'),
   async (req: Request, res: Response): Promise<void> => {
@@ -107,25 +111,48 @@ router.post(
         return;
       }
 
-      // In production: create Stripe checkout session or update subscription
-      // For now: directly update the plan tier
-      const updated = await prisma.agency.update({
-        where: { id: agencyId },
-        data: {
-          planTier: planTier as PlanTier,
-          // Clear trial expiry when upgrading from TRIAL
-          ...(planTier !== 'TRIAL' ? { trialEndsAt: null } : {}),
+      if (planTier === 'TRIAL') {
+        res.status(400).json({ error: 'Cannot checkout to TRIAL plan' });
+        return;
+      }
+
+      const storeId = process.env.LEMON_SQUEEZY_STORE_ID;
+      if (!storeId) {
+        res.status(500).json({ error: 'Lemon Squeezy store ID not configured' });
+        return;
+      }
+
+      const variantMap: Record<string, string> = {
+        SOLO: process.env.LS_VARIANT_SOLO || '1',
+        AGENCY: process.env.LS_VARIANT_AGENCY || '2',
+        AGENCY_PRO: process.env.LS_VARIANT_AGENCY_PRO || '3',
+        ENTERPRISE: process.env.LS_VARIANT_ENTERPRISE || '4',
+      };
+      
+      const variantId = variantMap[planTier];
+
+      // Create checkout
+      const newCheckout = await createCheckout(storeId, variantId, {
+        checkoutData: {
+          email: (req.dbUser as any)!.email,
+          custom: {
+            agency_id: agencyId, // We use this in the webhook to map the subscription to the agency
+          },
         },
-        select: { planTier: true, trialEndsAt: true },
       });
+
+      if (newCheckout.error) {
+        console.error('[Lemon Squeezy Checkout Error]', newCheckout.error);
+        res.status(500).json({ error: 'Failed to create checkout URL' });
+        return;
+      }
 
       res.json({
         success: true,
-        newPlan: updated.planTier,
-        message: `Plan updated to ${planTier}. Payment gateway placeholder — no charge applied.`,
+        checkoutUrl: newCheckout.data?.data.attributes.url,
       });
     } catch (err) {
-      console.error('[POST /api/billing/change-plan]', err);
+      console.error('[POST /api/billing/checkout]', err);
       res.status(500).json({ error: 'Internal server error' });
     }
   }

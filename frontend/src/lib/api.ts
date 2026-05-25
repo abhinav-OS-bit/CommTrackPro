@@ -66,6 +66,11 @@ export interface MeResponse {
   planTier: string;
   trialEndsAt: string | null;
   upcomingRenewals7d: number;
+  notificationPrefs?: {
+    weeklySummary: boolean;
+    renewalAlerts: boolean;
+    paymentAlerts: boolean;
+  };
 }
 
 export interface OnboardingStep {
@@ -224,6 +229,13 @@ export interface DashboardData {
 /** Fetch the current user's DB profile + missing payment count. */
 export async function getMe(): Promise<MeResponse> {
   return apiFetch<MeResponse>('/api/auth/me');
+}
+
+export async function updateProfile(data: { name?: string; notificationPrefs?: any }): Promise<MeResponse> {
+  return apiFetch<MeResponse>('/api/auth/profile', {
+    method: 'PATCH',
+    body: JSON.stringify(data),
+  });
 }
 
 // ─── Onboarding ───────────────────────────────────────────────────────────────
@@ -881,6 +893,45 @@ export async function getReport(filters: ReportFilters): Promise<ReportResponse>
   if (filters.carrierId) searchParams.set('carrierId', filters.carrierId);
   if (filters.producerId) searchParams.set('producerId', filters.producerId);
   return apiFetch<ReportResponse>(`/api/reports?${searchParams.toString()}`);
+}
+
+export async function exportReport(filters: ReportFilters, format: 'csv' | 'excel'): Promise<void> {
+  const searchParams = new URLSearchParams();
+  searchParams.set('type', filters.type);
+  searchParams.set('format', format);
+  if (filters.startDate) searchParams.set('startDate', filters.startDate);
+  if (filters.endDate) searchParams.set('endDate', filters.endDate);
+  if (filters.carrierId) searchParams.set('carrierId', filters.carrierId);
+  if (filters.producerId) searchParams.set('producerId', filters.producerId);
+
+  const headers = await getAuthHeaders();
+  const res = await fetch(`${API_URL}/api/reports/export?${searchParams.toString()}`, {
+    headers,
+  });
+
+  if (!res.ok) {
+    throw new Error(`Failed to export report: ${res.statusText}`);
+  }
+
+  const blob = await res.blob();
+  const url = window.URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  
+  const contentDisposition = res.headers.get('Content-Disposition');
+  let filename = `${filters.type}-${new Date().toISOString().split('T')[0]}.${format === 'excel' ? 'xlsx' : 'csv'}`;
+  if (contentDisposition) {
+    const match = contentDisposition.match(/filename="?([^"]+)"?/);
+    if (match && match[1]) {
+      filename = match[1];
+    }
+  }
+
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.URL.revokeObjectURL(url);
 }
 
 // ─── Forecast types ───────────────────────────────────────────────────────────

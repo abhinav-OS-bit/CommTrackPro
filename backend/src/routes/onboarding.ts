@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { requireAuth } from '../middleware/auth';
 import prisma from '../lib/prisma';
+import { sendWelcomeEmail } from '../lib/email';
 
 const router = Router();
 
@@ -55,6 +56,8 @@ router.post('/', requireAuth, async (req: Request, res: Response): Promise<void>
         role: 'ADMIN',
       },
     });
+
+    await sendWelcomeEmail(req.user.email!, userName);
 
     res.status(201).json({ agencyId: agency.id });
   } catch (err) {

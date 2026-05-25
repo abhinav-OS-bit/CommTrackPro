@@ -160,3 +160,24 @@ body {
 .animate-float-medium { animation: float-medium 6s ease-in-out infinite; }
 .animate-float-fast { animation: float-fast 4s ease-in-out infinite; }
 .animate-pulse-glow { animation: pulse-glow 2s ease-in-out infinite; }
+
+/* Walkthrough System Animations */
+@keyframes spotlight-pulse {
+  0% { box-shadow: 0 0 0 0 rgba(59, 130, 246, 0.4); }
+  70% { box-shadow: 0 0 0 10px rgba(59, 130, 246, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(59, 130, 246, 0); }
+}
+
+@keyframes tooltip-enter {
+  0% { opacity: 0; transform: scale(0.9) translateY(10px); }
+  100% { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+@keyframes shimmer {
+  0% { transform: translateX(-100%) skewX(-20deg); }
+  100% { transform: translateX(200%) skewX(-20deg); }
+}
+
+.animate-spotlight-pulse { animation: spotlight-pulse 2s infinite cubic-bezier(0.66, 0, 0, 1); }
+.animate-tooltip-enter { animation: tooltip-enter 0.3s cubic-bezier(0.2, 0.8, 0.2, 1) forwards; }
+.animate-shimmer { animation: shimmer 2s infinite; }

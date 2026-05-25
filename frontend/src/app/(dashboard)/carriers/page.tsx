@@ -59,13 +59,13 @@ export default function CarriersPage() {
       {/* Top bar */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <h1 className="text-2xl font-bold text-slate-900">Carriers</h1>
-        <Button onClick={() => router.push('/carriers/new')}>
+        <Button data-tour="carriers-add-btn" onClick={() => router.push('/carriers/new')}>
           <Plus className="mr-2 h-4 w-4" /> Add Carrier
         </Button>
       </div>
 
       {/* Filters */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3">
+      <div data-tour="carriers-search" className="flex flex-col sm:flex-row items-start sm:items-center gap-3">
         <div className="relative flex-1 max-w-sm">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
           <Input
@@ -125,7 +125,7 @@ export default function CarriersPage() {
 
       {/* Cards grid */}
       {!isLoading && filtered.length > 0 && (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div data-tour="carriers-grid" className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {filtered.map((carrier) => (
             <div
               key={carrier.id}

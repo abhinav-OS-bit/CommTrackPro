@@ -72,7 +72,7 @@ export default function ReportsPage() {
 
       <div className="flex gap-6">
         {/* Left sidebar — report selector */}
-        <div className="w-[260px] flex-shrink-0 hidden md:block">
+        <div data-tour="reports-selector" className="w-[260px] flex-shrink-0 hidden md:block">
           <div className="bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden sticky top-6">
             <div className="px-4 py-3 bg-slate-50 border-b border-slate-200">
               <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
@@ -134,7 +134,7 @@ export default function ReportsPage() {
         </div>
 
         {/* Main panel */}
-        <div className="flex-1 min-w-0">
+        <div data-tour="reports-view" className="flex-1 min-w-0">
           <ReportView key={selectedType} reportType={selectedType} />
         </div>
       </div>

@@ -1,4 +1,5 @@
 import prisma from '../prisma';
+import { sendMissingPaymentDetected } from '../email';
 
 /**
  * Run reconciliation for a given carrier + statement period.
@@ -117,6 +118,28 @@ export async function runReconciliation(
   // Step 5: Execute all updates and creates in a single transaction (or batches)
   if (creates.length > 0) {
     await prisma.missingPayment.createMany({ data: creates });
+    
+    // Fire off emails for newly detected missing payments (fire-and-forget)
+    const admins = await prisma.user.findMany({ where: { agencyId, role: 'ADMIN' } });
+    if (admins.length > 0) {
+      Promise.all(creates.map(async (c) => {
+        const policy = activePolicies.find((p) => p.id === c.policyId);
+        if (policy) {
+          const emailData = {
+            policyNumber: policy.policyNumber,
+            insuredName: policy.insuredName,
+            expectedAmount: c.expectedAmount,
+            carrierName: policy.carrier.name,
+          };
+          for (const admin of admins) {
+            const prefs = admin.notificationPrefs as any;
+            if (!prefs || prefs.paymentAlerts !== false) {
+              await sendMissingPaymentDetected(admin.email, emailData).catch(() => {});
+            }
+          }
+        }
+      })).catch((err) => console.error('[Reconciliation] Email sending error:', err));
+    }
   }
 
   if (updates.length > 0) {

@@ -79,6 +79,7 @@ export function Header() {
         {/* Renewal notification bell */}
         <button
           id="renewal-bell-btn"
+          data-tour="header-notifications"
           onClick={() => router.push('/policies?renewingIn=7')}
           className="relative p-2 rounded-lg hover:bg-slate-100 transition-colors"
           aria-label="Upcoming renewals"
@@ -94,6 +95,7 @@ export function Header() {
         <DropdownMenuTrigger asChild>
           <button
             id="user-menu-btn"
+            data-tour="header-user-menu"
             className="flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 hover:bg-slate-100 transition-colors group"
           >
             <div className="flex items-center justify-center w-8 h-8 bg-blue-600 rounded-full text-white text-xs font-bold flex-shrink-0">

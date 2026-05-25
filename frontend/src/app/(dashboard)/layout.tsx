@@ -7,6 +7,8 @@ import QueryProvider from '@/components/providers/QueryProvider';
 import { TrialBanner } from '@/components/dashboard/TrialBanner';
 import { dehydrate, HydrationBoundary, QueryClient } from '@tanstack/react-query';
 import { getMeServer } from '@/lib/api-server';
+import { WalkthroughOverlay } from '@/components/walkthrough/WalkthroughOverlay';
+import { WalkthroughWelcome } from '@/components/walkthrough/WalkthroughWelcome';
 
 export default async function DashboardLayout({
   children,
@@ -41,6 +43,8 @@ export default async function DashboardLayout({
             <main className="flex-1 overflow-auto p-6">{children}</main>
           </div>
         </div>
+        <WalkthroughOverlay />
+        <WalkthroughWelcome />
         <Toaster richColors position="top-right" />
       </HydrationBoundary>
     </QueryProvider>

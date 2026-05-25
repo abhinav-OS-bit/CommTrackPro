@@ -39,7 +39,7 @@ router.get('/check-renewals', async (req: Request, res: Response): Promise<void>
       include: {
         carrier: { select: { name: true } },
         agency: {
-          include: { users: { where: { role: 'ADMIN' }, select: { email: true } } },
+          include: { users: { where: { role: 'ADMIN' }, select: { email: true, notificationPrefs: true } } },
         },
       },
     });
@@ -48,14 +48,17 @@ router.get('/check-renewals', async (req: Request, res: Response): Promise<void>
     const emailPromises: Promise<void>[] = [];
     for (const policy of policiesToRemind) {
       for (const admin of policy.agency.users) {
-        emailPromises.push(
-          sendRenewalReminder(admin.email, {
-            insuredName: policy.insuredName,
-            policyNumber: policy.policyNumber,
-            renewalDate: policy.renewalDate!,
-            carrierName: policy.carrier.name,
-          })
-        );
+        const prefs = admin.notificationPrefs as any;
+        if (!prefs || prefs.renewalAlerts !== false) {
+          emailPromises.push(
+            sendRenewalReminder(admin.email, {
+              insuredName: policy.insuredName,
+              policyNumber: policy.policyNumber,
+              renewalDate: policy.renewalDate!,
+              carrierName: policy.carrier.name,
+            })
+          );
+        }
       }
     }
     await Promise.allSettled(emailPromises); // allSettled so one failure doesn't abort the rest
@@ -82,7 +85,7 @@ router.get('/weekly-summary', async (req: Request, res: Response): Promise<void>
     const agencies = await prisma.agency.findMany({
       where: { isActive: true },
       include: {
-        users: { where: { role: 'ADMIN' }, select: { email: true } },
+        users: { where: { role: 'ADMIN' }, select: { email: true, notificationPrefs: true } },
       },
     });
 
@@ -121,7 +124,10 @@ router.get('/weekly-summary', async (req: Request, res: Response): Promise<void>
       };
 
       for (const admin of agency.users) {
-        emailPromises.push(sendWeeklySummary(admin.email, stats));
+        const prefs = admin.notificationPrefs as any;
+        if (!prefs || prefs.weeklySummary !== false) {
+          emailPromises.push(sendWeeklySummary(admin.email, stats));
+        }
       }
     }
     await Promise.allSettled(emailPromises);

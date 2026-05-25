@@ -17,6 +17,7 @@ import {
   Settings,
   X,
   DollarSign,
+  Sparkles,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { useUser } from '@/hooks/useUser';
@@ -57,7 +58,7 @@ export function Sidebar() {
   const sidebarContent = (
     <div className="flex flex-col h-full bg-slate-900 border-r border-slate-800">
       {/* Brand */}
-      <div className="flex items-center gap-3 px-4 h-16 border-b border-slate-800 flex-shrink-0">
+      <div data-tour="sidebar-brand" className="flex items-center gap-3 px-4 h-16 border-b border-slate-800 flex-shrink-0">
         <div className="flex items-center justify-center w-8 h-8 bg-blue-600 rounded-lg">
           <DollarSign className="w-4 h-4 text-white" />
         </div>
@@ -75,7 +76,7 @@ export function Sidebar() {
       </div>
 
       {/* Primary Nav */}
-      <nav className="flex-1 overflow-y-auto py-4 px-3 space-y-0.5">
+      <nav data-tour="sidebar-nav" className="flex-1 overflow-y-auto py-4 px-3 space-y-0.5">
         {navItems.map(({ label, href, icon: Icon, alert }) => {
           const isActive =
             pathname === href || pathname.startsWith(`${href}/`);
@@ -133,6 +134,14 @@ export function Sidebar() {
             </Link>
           );
         })}
+        
+        <button
+          onClick={() => useUIStore.getState().startWalkthrough()}
+          className="w-full mt-2 flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-all duration-150 text-indigo-400 hover:bg-indigo-500/10 hover:text-indigo-300 group"
+        >
+          <Sparkles className="w-4 h-4 flex-shrink-0 text-indigo-400 group-hover:text-indigo-300" />
+          <span>Take a Tour</span>
+        </button>
       </nav>
     </div>
   );

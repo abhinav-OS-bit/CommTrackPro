@@ -79,3 +79,145 @@ export function transactionsToExcel(transactions: TxForExport[]): Buffer {
   XLSX.utils.book_append_sheet(wb, ws, 'Commissions');
   return Buffer.from(XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }));
 }
+
+export function reportToCSV(reportType: string, data: any[]): string {
+  let headers: string[] = [];
+  let mapFn: (item: any) => any[] = () => [];
+
+  switch (reportType) {
+    case 'commission-by-carrier':
+      headers = ['Carrier Name', 'Total Commission', 'Transaction Count'];
+      mapFn = (item) => [
+        item.carrierName,
+        Number(item.totalCommission).toFixed(2),
+        item.transactionCount,
+      ];
+      break;
+    case 'commission-by-producer':
+      headers = ['Producer Name', 'Total Producer Amount', 'Policy Count'];
+      mapFn = (item) => [
+        item.producerName,
+        Number(item.totalProducerAmount).toFixed(2),
+        item.policyCount,
+      ];
+      break;
+    case 'commission-by-policy-type':
+      headers = ['Product Type', 'Total Commission', 'Policy Count', 'Avg Commission'];
+      mapFn = (item) => [
+        item.productType ?? 'N/A',
+        Number(item.totalCommission).toFixed(2),
+        item.policyCount,
+        Number(item.avgCommission).toFixed(2),
+      ];
+      break;
+    case 'chargeback-summary':
+      headers = ['Carrier Name', 'Chargeback Count', 'Total Chargeback Amount'];
+      mapFn = (item) => [
+        item.carrierName,
+        item.chargebackCount,
+        Number(item.totalChargebackAmount).toFixed(2),
+      ];
+      break;
+    case 'year-over-year':
+      headers = ['Month', 'Current Year', 'Previous Year'];
+      mapFn = (item) => [
+        item.month,
+        Number(item.currentYear).toFixed(2),
+        Number(item.previousYear).toFixed(2),
+      ];
+      break;
+    case 'missing-payments-summary':
+      headers = [
+        'Carrier Name',
+        'Open Count',
+        'Open Variance',
+        'Investigating Count',
+        'Resolved Count',
+      ];
+      mapFn = (item) => [
+        item.carrierName,
+        item.openCount,
+        Number(item.openVariance).toFixed(2),
+        item.investigatingCount,
+        item.resolvedCount,
+      ];
+      break;
+    default:
+      throw new Error(`Unknown report type: ${reportType}`);
+  }
+
+  const rows = data.map(mapFn);
+  return [headers, ...rows].map((r) => r.map((c) => `"${c}"`).join(',')).join('\n');
+}
+
+export function reportToExcel(reportType: string, data: any[]): Buffer {
+  let headers: string[] = [];
+  let mapFn: (item: any) => Record<string, any> = () => ({});
+
+  switch (reportType) {
+    case 'commission-by-carrier':
+      headers = ['Carrier Name', 'Total Commission', 'Transaction Count'];
+      mapFn = (item) => ({
+        'Carrier Name': item.carrierName,
+        'Total Commission': Number(item.totalCommission),
+        'Transaction Count': item.transactionCount,
+      });
+      break;
+    case 'commission-by-producer':
+      headers = ['Producer Name', 'Total Producer Amount', 'Policy Count'];
+      mapFn = (item) => ({
+        'Producer Name': item.producerName,
+        'Total Producer Amount': Number(item.totalProducerAmount),
+        'Policy Count': item.policyCount,
+      });
+      break;
+    case 'commission-by-policy-type':
+      headers = ['Product Type', 'Total Commission', 'Policy Count', 'Avg Commission'];
+      mapFn = (item) => ({
+        'Product Type': item.productType ?? 'N/A',
+        'Total Commission': Number(item.totalCommission),
+        'Policy Count': item.policyCount,
+        'Avg Commission': Number(item.avgCommission),
+      });
+      break;
+    case 'chargeback-summary':
+      headers = ['Carrier Name', 'Chargeback Count', 'Total Chargeback Amount'];
+      mapFn = (item) => ({
+        'Carrier Name': item.carrierName,
+        'Chargeback Count': item.chargebackCount,
+        'Total Chargeback Amount': Number(item.totalChargebackAmount),
+      });
+      break;
+    case 'year-over-year':
+      headers = ['Month', 'Current Year', 'Previous Year'];
+      mapFn = (item) => ({
+        Month: item.month,
+        'Current Year': Number(item.currentYear),
+        'Previous Year': Number(item.previousYear),
+      });
+      break;
+    case 'missing-payments-summary':
+      headers = [
+        'Carrier Name',
+        'Open Count',
+        'Open Variance',
+        'Investigating Count',
+        'Resolved Count',
+      ];
+      mapFn = (item) => ({
+        'Carrier Name': item.carrierName,
+        'Open Count': item.openCount,
+        'Open Variance': Number(item.openVariance),
+        'Investigating Count': item.investigatingCount,
+        'Resolved Count': item.resolvedCount,
+      });
+      break;
+    default:
+      throw new Error(`Unknown report type: ${reportType}`);
+  }
+
+  const ws = XLSX.utils.json_to_sheet(data.map(mapFn));
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Report');
+  return Buffer.from(XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }));
+}

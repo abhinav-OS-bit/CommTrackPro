@@ -121,7 +121,7 @@ export default function DashboardPage() {
       <OnboardingChecklist />
 
       {/* Row 1 — Stat Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div data-tour="dashboard-stat-cards" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {/* This Month */}
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5">
           <div className="flex items-center justify-between mb-3">
@@ -240,7 +240,9 @@ export default function DashboardPage() {
 
       {/* Row 2 — Chart (lazy-loaded) */}
       {chartData.length > 0 && (
-        <CommissionChart data={chartData} />
+        <div data-tour="dashboard-chart">
+          <CommissionChart data={chartData} />
+        </div>
       )}
 
       {/* Row 2.5 — Statement Coverage Widget */}
@@ -367,7 +369,7 @@ export default function DashboardPage() {
       {/* Row 3 — Two columns */}
       <div className="grid grid-cols-1 lg:grid-cols-5 gap-6">
         {/* Recent Transactions (60%) */}
-        <div className="lg:col-span-3 bg-white rounded-xl border border-slate-200 shadow-sm p-5">
+        <div data-tour="dashboard-recent-transactions" className="lg:col-span-3 bg-white rounded-xl border border-slate-200 shadow-sm p-5">
           <div className="flex items-center justify-between mb-4">
             <h2 className="text-base font-semibold text-slate-900">
               Recent Transactions
@@ -432,7 +434,7 @@ export default function DashboardPage() {
         </div>
 
         {/* Upcoming Renewals (40%) */}
-        <div className="lg:col-span-2 bg-white rounded-xl border border-slate-200 shadow-sm p-5">
+        <div data-tour="dashboard-upcoming-renewals" className="lg:col-span-2 bg-white rounded-xl border border-slate-200 shadow-sm p-5">
           <div className="flex items-center justify-between mb-4">
             <h2 className="text-base font-semibold text-slate-900">
               Upcoming Renewals

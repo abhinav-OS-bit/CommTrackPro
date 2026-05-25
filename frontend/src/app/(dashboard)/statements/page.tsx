@@ -72,7 +72,7 @@ export default function StatementsPage() {
       </div>
 
       {/* Filters */}
-      <div className="flex flex-wrap gap-3">
+      <div data-tour="statements-filters" className="flex flex-wrap gap-3">
         <select
           value={carrierId}
           onChange={(e) => { setCarrierId(e.target.value); setPage(1); }}
@@ -137,7 +137,7 @@ export default function StatementsPage() {
           </Link>
         </div>
       ) : (
-        <>
+        <div data-tour="statements-table">
           <div className="border border-slate-200 rounded-xl overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
@@ -252,7 +252,7 @@ export default function StatementsPage() {
               </div>
             </div>
           )}
-        </>
+        </div>
       )}
     </div>
   );

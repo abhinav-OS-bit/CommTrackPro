@@ -15,7 +15,7 @@ import {
 import { useReport } from '@/hooks/useReports';
 import { useCarriers } from '@/hooks/useCarriers';
 import { useProducers } from '@/hooks/useProducers';
-import type { ReportFilters } from '@/lib/api';
+import { type ReportFilters, exportReport } from '@/lib/api';
 import {
   BarChart,
   Bar,
@@ -91,6 +91,7 @@ export function ReportView({ reportType }: ReportViewProps) {
   const [carrierId, setCarrierId] = useState('');
   const [producerId, setProducerId] = useState('');
   const [activeFilters, setActiveFilters] = useState<ReportFilters | null>(null);
+  const [isExporting, setIsExporting] = useState(false);
 
   const { data: carriers } = useCarriers();
   const { data: producers } = useProducers();
@@ -107,24 +108,16 @@ export function ReportView({ reportType }: ReportViewProps) {
     });
   }
 
-  function handleExportCsv() {
-    if (!report?.data?.length) return;
-    const columns = REPORT_COLUMNS[reportType] ?? [];
-    const header = columns.map((c) => c.label).join(',');
-    const rows = report.data.map((row) =>
-      columns.map((c) => {
-        const val = (row as any)[c.key];
-        return typeof val === 'number' ? val : `"${val ?? ''}"`;
-      }).join(',')
-    );
-    const csv = [header, ...rows].join('\n');
-    const blob = new Blob([csv], { type: 'text/csv' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${reportType}-${new Date().toISOString().split('T')[0]}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+  async function handleExport(format: 'csv' | 'excel') {
+    if (!activeFilters) return;
+    try {
+      setIsExporting(true);
+      await exportReport(activeFilters, format);
+    } catch (err) {
+      console.error('Failed to export report', err);
+    } finally {
+      setIsExporting(false);
+    }
   }
 
   const showCarrierFilter = reportType !== 'commission-by-producer';
@@ -406,9 +399,13 @@ export function ReportView({ reportType }: ReportViewProps) {
 
             {/* Export bar */}
             <div className="flex items-center justify-end gap-2 px-4 py-3 border-t border-slate-200 bg-slate-50/50">
-              <Button variant="outline" size="sm" onClick={handleExportCsv}>
+              <Button variant="outline" size="sm" onClick={() => handleExport('csv')} disabled={isExporting}>
                 <Download className="h-4 w-4 mr-1" />
                 Export CSV
+              </Button>
+              <Button variant="outline" size="sm" onClick={() => handleExport('excel')} disabled={isExporting}>
+                <Download className="h-4 w-4 mr-1" />
+                Export Excel
               </Button>
               <Button
                 variant="outline"
