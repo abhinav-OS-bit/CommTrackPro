@@ -5,6 +5,10 @@ import { getAgencyContext } from '../utils/get-agency';
 
 const router = Router();
 
+// ── In-memory cache for forecast data (2min TTL) ─────────────────────────
+const forecastCache = new Map<string, { data: any; expires: number }>();
+const FORECAST_CACHE_TTL = 2 * 60 * 1000; // 2 minutes
+
 /**
  * GET /api/forecast
  * Returns a 90-day income projection based on active policies × commission schedules,
@@ -16,6 +20,14 @@ router.get('/', requireAuth, async (req: Request, res: Response): Promise<void> 
     if (!ctx) return;
 
     const agencyId = ctx.agencyId;
+
+    // Check cache first
+    const cached = forecastCache.get(agencyId);
+    if (cached && cached.expires > Date.now()) {
+      res.json(cached.data);
+      return;
+    }
+
     const now = new Date();
 
     // Build 3 future month buckets: current month + next 2
@@ -140,12 +152,17 @@ router.get('/', requireAuth, async (req: Request, res: Response): Promise<void> 
 
     const total90Day = result.reduce((sum, m) => sum + m.projected, 0);
 
-    res.json({
+    const responseData = {
       months: result,
       total90Day: Math.round(total90Day * 100) / 100,
       activePolicyCount: activePolicies.length,
       carrierCount: carrierIds.length,
-    });
+    };
+
+    // Cache the result
+    forecastCache.set(agencyId, { data: responseData, expires: Date.now() + FORECAST_CACHE_TTL });
+
+    res.json(responseData);
   } catch (err) {
     console.error('[GET /api/forecast]', err);
     res.status(500).json({ error: 'Internal server error' });

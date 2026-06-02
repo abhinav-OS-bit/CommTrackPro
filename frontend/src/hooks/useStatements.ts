@@ -23,6 +23,7 @@ export function useStatements(filters?: {
   return useQuery({
     queryKey: ['statements', filters],
     queryFn: () => getStatements(filters),
+    staleTime: 2 * 60 * 1000, // 2 minutes
   });
 }
 
@@ -35,6 +36,7 @@ export function useStatement(
     queryFn: () => getStatement(statementId!),
     enabled: !!statementId,
     refetchInterval: options?.refetchInterval,
+    staleTime: 60 * 1000, // 1 minute — statements can change during review
   });
 }
 
@@ -45,6 +47,7 @@ export function useStatementRows(statementId: string | null, reviewStatus?: stri
       : ['statementRows', statementId],
     queryFn: () => getStatementRows(statementId!, reviewStatus),
     enabled: !!statementId,
+    staleTime: 60 * 1000,
   });
 }
 

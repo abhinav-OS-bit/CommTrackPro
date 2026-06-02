@@ -12,6 +12,7 @@ export function useMissingPayments(filters?: MissingPaymentFilters) {
   return useQuery({
     queryKey: ['missing-payments', filters],
     queryFn: () => getMissingPayments(filters),
+    staleTime: 2 * 60 * 1000, // 2 minutes
   });
 }
 

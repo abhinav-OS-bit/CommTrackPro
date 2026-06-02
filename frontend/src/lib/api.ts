@@ -9,7 +9,16 @@ const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
 
 // ─── Helper ───────────────────────────────────────────────────────────────────
 
+// Cache auth headers to avoid calling getSession() on every API call
+let cachedAuthHeaders: { headers: HeadersInit; expires: number } | null = null;
+const AUTH_HEADERS_TTL = 30 * 1000; // 30 seconds
+
 async function getAuthHeaders(): Promise<HeadersInit> {
+  // Return cached headers if still valid
+  if (cachedAuthHeaders && cachedAuthHeaders.expires > Date.now()) {
+    return cachedAuthHeaders.headers;
+  }
+
   const supabase = createClient();
   // Use getSession() for token (faster than getUser() which makes a network request)
   const { data: { session } } = await supabase.auth.getSession();
@@ -21,6 +30,9 @@ async function getAuthHeaders(): Promise<HeadersInit> {
   if (session?.access_token) {
     headers['Authorization'] = `Bearer ${session.access_token}`;
   }
+
+  // Cache the result
+  cachedAuthHeaders = { headers, expires: Date.now() + AUTH_HEADERS_TTL };
 
   return headers;
 }

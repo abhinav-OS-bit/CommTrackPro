@@ -16,6 +16,7 @@ export function useCarriers(includeArchived = false) {
   return useQuery({
     queryKey: ['carriers', { includeArchived }],
     queryFn: () => getCarriers(includeArchived),
+    staleTime: 5 * 60 * 1000, // 5 minutes — carriers change infrequently
   });
 }
 
@@ -24,6 +25,7 @@ export function useCarrier(id: string) {
     queryKey: ['carriers', id],
     queryFn: () => getCarrier(id),
     enabled: !!id,
+    staleTime: 5 * 60 * 1000,
   });
 }
 

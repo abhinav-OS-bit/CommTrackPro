@@ -4,6 +4,10 @@ import prisma from '../lib/prisma';
 
 const router = Router();
 
+// ── In-memory cache for /me responses (60s TTL) ───────────────────────────
+const meCache = new Map<string, { data: any; expires: number }>();
+const ME_CACHE_TTL = 60 * 1000; // 60 seconds
+
 /**
  * GET /api/auth/me
  * Returns the authenticated user's DB record plus their agency's missing-payment badge count,
@@ -12,6 +16,14 @@ const router = Router();
  */
 router.get('/me', requireAuth, async (req: Request, res: Response): Promise<void> => {
   try {
+    // Check cache first
+    const cacheKey = req.user.id;
+    const cached = meCache.get(cacheKey);
+    if (cached && cached.expires > Date.now()) {
+      res.json(cached.data);
+      return;
+    }
+
     const dbUser = await prisma.user.findUnique({
       where: { authId: req.user.id },
       select: {
@@ -52,7 +64,7 @@ router.get('/me', requireAuth, async (req: Request, res: Response): Promise<void
     const missingCount = Number(counts[0]?.missing_count ?? 0);
     const upcomingRenewals7d = Number(counts[0]?.renewal_count ?? 0);
 
-    res.json({
+    const responseData = {
       name: dbUser.name,
       email: dbUser.email,
       agencyId: dbUser.agencyId,
@@ -63,7 +75,12 @@ router.get('/me', requireAuth, async (req: Request, res: Response): Promise<void
       planTier: dbUser.agency.planTier,
       trialEndsAt: dbUser.agency.trialEndsAt?.toISOString() ?? null,
       upcomingRenewals7d,
-    });
+    };
+
+    // Cache the result
+    meCache.set(cacheKey, { data: responseData, expires: Date.now() + ME_CACHE_TTL });
+
+    res.json(responseData);
   } catch (err) {
     console.error('[GET /api/auth/me]', err);
     res.status(500).json({ error: 'Internal server error' });

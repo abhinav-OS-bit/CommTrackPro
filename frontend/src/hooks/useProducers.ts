@@ -17,6 +17,7 @@ export function useProducers() {
   return useQuery({
     queryKey: ['producers'],
     queryFn: () => getProducers(),
+    staleTime: 5 * 60 * 1000, // 5 minutes — producers change rarely
   });
 }
 
@@ -25,6 +26,7 @@ export function useProducer(id: string) {
     queryKey: ['producers', id],
     queryFn: () => getProducer(id),
     enabled: !!id,
+    staleTime: 5 * 60 * 1000,
   });
 }
 
@@ -106,5 +108,6 @@ export function useProducerStatement(producerId: string, period: string) {
     queryKey: ['producer-statement', producerId, period],
     queryFn: () => getProducerStatement(producerId, period),
     enabled: !!producerId && !!period,
+    staleTime: 5 * 60 * 1000,
   });
 }

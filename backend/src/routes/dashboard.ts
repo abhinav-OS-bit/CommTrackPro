@@ -5,6 +5,10 @@ import { getAgencyContext } from '../utils/get-agency';
 
 const router = Router();
 
+// ── In-memory cache for dashboard data (30s TTL) ──────────────────────────
+const dashboardCache = new Map<string, { data: any; expires: number }>();
+const DASHBOARD_CACHE_TTL = 30 * 1000; // 30 seconds
+
 /**
  * GET /api/dashboard
  * Returns all stats needed for the dashboard in one call.
@@ -15,6 +19,13 @@ router.get('/', requireAuth, async (req: Request, res: Response): Promise<void> 
     if (!ctx) return;
 
     const agencyId = ctx.agencyId;
+
+    // Check cache first
+    const cached = dashboardCache.get(agencyId);
+    if (cached && cached.expires > Date.now()) {
+      res.json(cached.data);
+      return;
+    }
     const now = new Date();
 
     // Current month boundaries
@@ -127,7 +138,7 @@ router.get('/', requireAuth, async (req: Request, res: Response): Promise<void> 
     const [confirmedCarriers, totalCarriers] = coverageStats as [any[], number];
     const uniqueCarriersWithStatements = confirmedCarriers.length;
 
-    res.json({
+    const responseData = {
       commissionsThisMonth: Number(commissionsThisMonth._sum.agencyCommission ?? 0),
       commissionsLastMonth: Number(commissionsLastMonth._sum.agencyCommission ?? 0),
       commissionsYTD: Number(commissionsYTD._sum.agencyCommission ?? 0),
@@ -150,7 +161,12 @@ router.get('/', requireAuth, async (req: Request, res: Response): Promise<void> 
         totalCarriers,
         period: currentPeriod,
       },
-    });
+    };
+
+    // Cache the result
+    dashboardCache.set(agencyId, { data: responseData, expires: Date.now() + DASHBOARD_CACHE_TTL });
+
+    res.json(responseData);
   } catch (err) {
     console.error('[GET /api/dashboard]', err);
     res.status(500).json({ error: 'Internal server error' });

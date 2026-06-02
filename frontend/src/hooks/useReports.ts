@@ -9,5 +9,6 @@ export function useReport(filters: ReportFilters | null) {
     queryKey: ['reports', filters],
     queryFn: () => getReport(filters!),
     enabled: !!filters,
+    staleTime: 2 * 60 * 1000, // 2 minutes
   });
 }

@@ -12,8 +12,8 @@ export async function getMeServer() {
     headers: {
       'Authorization': `Bearer ${session.access_token}`,
     },
-    // Prevent caching for auth checks to ensure fresh data
-    cache: 'no-store',
+    // Allow Next.js to cache this for 60 seconds (was 'no-store' which always hit backend)
+    next: { revalidate: 60 },
   });
 
   if (!res.ok) return null;

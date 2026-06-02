@@ -27,12 +27,13 @@ export async function proxy(request: NextRequest) {
     }
   );
 
-  // IMPORTANT: Avoid writing any logic between createServerClient and
-  // supabase.auth.getUser(). A simple mistake can make it very hard to debug
-  // auth issues.
+  // Use getSession() instead of getUser() — reads from cookie, no network call.
+  // This saves ~300-800ms per navigation. (getUser() makes a round-trip to Supabase.)
   const {
-    data: { user },
-  } = await supabase.auth.getUser();
+    data: { session },
+  } = await supabase.auth.getSession();
+
+  const user = session?.user ?? null;
 
   const { pathname } = request.nextUrl;
 

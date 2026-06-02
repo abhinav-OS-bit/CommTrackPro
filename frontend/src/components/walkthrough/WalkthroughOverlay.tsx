@@ -65,8 +65,19 @@ export function WalkthroughOverlay() {
       setTransitioning(false);
       updateTargetRect();
     }, 500);
+
+    // Retry finding the target element a few times in case it renders late
+    const retryTimers: NodeJS.Timeout[] = [];
+    for (let i = 1; i <= 3; i++) {
+      retryTimers.push(setTimeout(() => {
+        updateTargetRect();
+      }, 500 + i * 500));
+    }
     
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      retryTimers.forEach(clearTimeout);
+    };
   }, [currentStepData, pathname, walkthroughActive, router, setTransitioning, updateTargetRect]);
 
   // Update position on window resize
@@ -102,11 +113,19 @@ export function WalkthroughOverlay() {
 
   // Calculate Tooltip Position
   const getTooltipStyle = (): React.CSSProperties => {
-    if (!targetRect) return { opacity: 0, pointerEvents: 'none' };
-    
-    const padding = 16;
     const tooltipWidth = 320;
     const tooltipHeight = 200; // estimated max height
+
+    // If no target found, center the tooltip on screen so the user can still navigate
+    if (!targetRect) {
+      return {
+        top: `${(window.innerHeight - tooltipHeight) / 2}px`,
+        left: `${(window.innerWidth - tooltipWidth) / 2}px`,
+        width: `${tooltipWidth}px`,
+      };
+    }
+    
+    const padding = 16;
     
     let top = 0;
     let left = 0;
@@ -192,7 +211,7 @@ export function WalkthroughOverlay() {
       )}
 
       {/* Tooltip Card */}
-      {targetRect && !isNavigating && (
+      {!isNavigating && (
         <div 
           className="fixed z-[102] bg-white/95 backdrop-blur-md rounded-2xl shadow-2xl border border-blue-500/20 overflow-hidden animate-tooltip-enter"
           style={getTooltipStyle()}

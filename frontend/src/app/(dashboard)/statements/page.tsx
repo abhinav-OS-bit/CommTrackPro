@@ -64,6 +64,7 @@ export default function StatementsPage() {
         </div>
         <Link
           href="/statements/upload"
+          data-tour="statements-upload-btn"
           className="flex items-center gap-2 px-5 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 text-white text-sm font-semibold rounded-xl hover:from-blue-700 hover:to-indigo-700 shadow-lg hover:shadow-blue-200 transition-all duration-200"
         >
           <Upload className="w-4 h-4" />

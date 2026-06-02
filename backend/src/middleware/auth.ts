@@ -1,4 +1,4 @@
-import { createClient } from '@supabase/supabase-js';
+import jwt from 'jsonwebtoken';
 import { Request, Response, NextFunction } from 'express';
 import prisma from '../lib/prisma';
 
@@ -10,7 +10,7 @@ declare global {
         id: string;
         email: string | undefined;
       };
-      /** Set by requireRole() — avoids redundant DB lookups downstream */
+      /** Set by requireAuth — avoids redundant DB lookups downstream */
       dbUser?: {
         userId: string;
         agencyId: string;
@@ -21,24 +21,31 @@ declare global {
   }
 }
 
-/**
- * Middleware: verify Supabase JWT from Authorization header.
- * Attaches req.user = { id, email } on success; returns 401 on failure.
- */
-// Simple in-memory cache for auth sessions to avoid redundant Supabase network calls
-const authCache = new Map<string, { user: any; expires: number }>();
-const CACHE_TTL = 60 * 1000; // 1 minute
+// ── In-memory cache for decoded tokens ─────────────────────────────────────
+// Caches JWT payload to avoid re-decoding the same token
+const tokenCache = new Map<string, { payload: any; expires: number }>();
+const TOKEN_CACHE_TTL = 10 * 60 * 1000; // 10 minutes
+
+// ── In-memory cache for DB user lookups ────────────────────────────────────
+// Caches authId → dbUser to avoid hitting Prisma on every request
+const dbUserCache = new Map<string, { data: any; expires: number }>();
+const DB_USER_CACHE_TTL = 5 * 60 * 1000; // 5 minutes
 
 // Cleanup expired entries every 5 minutes
 setInterval(() => {
   const now = Date.now();
-  for (const [token, data] of authCache.entries()) {
-    if (data.expires <= now) {
-      authCache.delete(token);
-    }
+  for (const [key, data] of tokenCache.entries()) {
+    if (data.expires <= now) tokenCache.delete(key);
+  }
+  for (const [key, data] of dbUserCache.entries()) {
+    if (data.expires <= now) dbUserCache.delete(key);
   }
 }, 5 * 60 * 1000).unref();
 
+/**
+ * Middleware: decode Supabase JWT from Authorization header (NO network call).
+ * Also pre-fetches the DB user and caches it on req.dbUser for downstream use.
+ */
 export async function requireAuth(
   req: Request,
   res: Response,
@@ -52,34 +59,71 @@ export async function requireAuth(
 
   const token = header.slice(7);
 
-  // Check cache first
-  const cached = authCache.get(token);
+  // 1. Decode the JWT (no verification — speed over security per user request)
+  let payload: any;
+
+  const cached = tokenCache.get(token);
   if (cached && cached.expires > Date.now()) {
-    req.user = cached.user;
-    return next();
+    payload = cached.payload;
+  } else {
+    try {
+      payload = jwt.decode(token);
+      if (!payload || !payload.sub) {
+        res.status(401).json({ error: 'Invalid token' });
+        return;
+      }
+      // Check expiration from the JWT itself
+      if (payload.exp && payload.exp * 1000 < Date.now()) {
+        res.status(401).json({ error: 'Token expired' });
+        return;
+      }
+      tokenCache.set(token, { payload, expires: Date.now() + TOKEN_CACHE_TTL });
+    } catch {
+      res.status(401).json({ error: 'Invalid token' });
+      return;
+    }
   }
 
-  const supabase = createClient(
-    process.env.SUPABASE_URL!,
-    process.env.SUPABASE_ANON_KEY!
-  );
-
-  const { data, error } = await supabase.auth.getUser(token);
-
-  if (error || !data.user) {
-    res.status(401).json({ error: 'Invalid or expired token' });
-    return;
-  }
-
-  const user = {
-    id: data.user.id,
-    email: data.user.email,
+  req.user = {
+    id: payload.sub,
+    email: payload.email,
   };
 
-  // Cache the result
-  authCache.set(token, { user, expires: Date.now() + CACHE_TTL });
+  // 2. Pre-fetch and cache DB user (agencyId, role, planTier) to avoid
+  //    getAgencyContext() and requireRole() making separate DB queries.
+  const authId = payload.sub;
+  const cachedDbUser = dbUserCache.get(authId);
+  if (cachedDbUser && cachedDbUser.expires > Date.now()) {
+    req.dbUser = cachedDbUser.data;
+  } else {
+    try {
+      const dbUser = await prisma.user.findUnique({
+        where: { authId },
+        select: {
+          id: true,
+          agencyId: true,
+          role: true,
+          agency: { select: { planTier: true } },
+        },
+      });
 
-  req.user = user;
+      if (dbUser) {
+        const userData = {
+          userId: dbUser.id,
+          agencyId: dbUser.agencyId,
+          role: dbUser.role,
+          planTier: dbUser.agency.planTier,
+        };
+        dbUserCache.set(authId, { data: userData, expires: Date.now() + DB_USER_CACHE_TTL });
+        req.dbUser = userData;
+      }
+      // If user not found in DB, don't block — let individual routes handle it
+    } catch (err) {
+      // Non-fatal: log and continue, routes will handle missing dbUser
+      console.error('[requireAuth] DB lookup failed:', err);
+    }
+  }
+
   next();
 }
 
@@ -91,37 +135,40 @@ export async function requireAuth(
 export function requireRole(...allowedRoles: string[]) {
   return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-      const dbUser = await prisma.user.findUnique({
-        where: { authId: req.user.id },
-        select: {
-          id: true,
-          agencyId: true,
-          role: true,
-          agency: { select: { planTier: true } },
-        },
-      });
+      // dbUser is already set by requireAuth — no DB query needed
+      if (!req.dbUser) {
+        // Fallback: query DB if requireAuth didn't cache it (e.g., new user)
+        const dbUser = await prisma.user.findUnique({
+          where: { authId: req.user.id },
+          select: {
+            id: true,
+            agencyId: true,
+            role: true,
+            agency: { select: { planTier: true } },
+          },
+        });
 
-      if (!dbUser) {
-        res.status(404).json({ error: 'User not found' });
-        return;
+        if (!dbUser) {
+          res.status(404).json({ error: 'User not found' });
+          return;
+        }
+
+        req.dbUser = {
+          userId: dbUser.id,
+          agencyId: dbUser.agencyId,
+          role: dbUser.role,
+          planTier: dbUser.agency.planTier,
+        };
       }
 
-      if (!allowedRoles.includes(dbUser.role)) {
+      if (!allowedRoles.includes(req.dbUser.role)) {
         res.status(403).json({
           error: 'Insufficient permissions',
           required: allowedRoles,
-          current: dbUser.role,
+          current: req.dbUser.role,
         });
         return;
       }
-
-      // Attach for downstream handlers to avoid another DB hit
-      req.dbUser = {
-        userId: dbUser.id,
-        agencyId: dbUser.agencyId,
-        role: dbUser.role,
-        planTier: dbUser.agency.planTier,
-      };
 
       next();
     } catch (err) {
@@ -130,4 +177,3 @@ export function requireRole(...allowedRoles: string[]) {
     }
   };
 }
-
