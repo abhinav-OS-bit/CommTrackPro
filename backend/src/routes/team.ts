@@ -1,9 +1,11 @@
 import { Router, Request, Response } from 'express';
-import { requireAuth, requireRole } from '../middleware/auth';
+import { requireAuth, requireRole, invalidateUserCache } from '../middleware/auth';
 import prisma from '../lib/prisma';
 import { getAgencyContext } from '../utils/get-agency';
-import { PLAN_LIMITS } from '../utils/plan-limits';
+import { PLAN_LIMITS, checkUserLimit } from '../utils/plan-limits';
 import type { PlanTier } from '@prisma/client';
+import { z } from 'zod';
+import { validateRequest } from '../middleware/validate';
 
 const router = Router();
 
@@ -45,36 +47,24 @@ router.get('/', requireAuth, requireRole('ADMIN'), async (req: Request, res: Res
  * with Supabase using this email, the onboarding flow should detect the
  * existing record and link the authId.
  */
-router.post('/invite', requireAuth, requireRole('ADMIN'), async (req: Request, res: Response): Promise<void> => {
+const inviteSchema = z.object({
+  body: z.object({
+    name: z.string().min(1, 'Name is required'),
+    email: z.string().email('Invalid email'),
+    role: z.enum(['ADMIN', 'PRODUCER', 'VIEWER']).optional(),
+  }),
+});
+
+router.post('/invite', requireAuth, requireRole('ADMIN'), validateRequest(inviteSchema), async (req: Request, res: Response): Promise<void> => {
   try {
     const agencyId = req.dbUser!.agencyId;
     const planTier = req.dbUser!.planTier as PlanTier;
 
-    const { name, email, role } = req.body as {
-      name?: string;
-      email?: string;
-      role?: string;
-    };
+    const { name, email, role } = req.body;
 
-    if (!name || !email) {
-      res.status(400).json({
-        error: 'Validation failed',
-        details: { name: 'Required', email: 'Required' },
-      });
-      return;
-    }
-
-    const validRoles = ['ADMIN', 'PRODUCER', 'VIEWER'];
-    if (role && !validRoles.includes(role)) {
-      res.status(400).json({ error: `Invalid role. Must be one of: ${validRoles.join(', ')}` });
-      return;
-    }
-
-    // Check plan limit
-    const currentCount = await prisma.user.count({
-      where: { agencyId, isActive: true },
-    });
-    if (currentCount >= PLAN_LIMITS[planTier].maxUsers) {
+    // Check plan limit (centralised check — matches carriers / producers)
+    const allowed = await checkUserLimit(agencyId, planTier);
+    if (!allowed) {
       res.status(403).json({
         error: `Your ${planTier} plan allows a maximum of ${PLAN_LIMITS[planTier].maxUsers} team members. Please upgrade.`,
         upgradeUrl: '/settings/billing',
@@ -122,17 +112,17 @@ router.post('/invite', requireAuth, requireRole('ADMIN'), async (req: Request, r
  * PATCH /api/team/:userId
  * Update a team member's role.
  */
-router.patch('/:userId', requireAuth, requireRole('ADMIN'), async (req: Request, res: Response): Promise<void> => {
+const updateRoleSchema = z.object({
+  body: z.object({
+    role: z.enum(['ADMIN', 'PRODUCER', 'VIEWER']).optional(),
+  }),
+});
+
+router.patch('/:userId', requireAuth, requireRole('ADMIN'), validateRequest(updateRoleSchema), async (req: Request, res: Response): Promise<void> => {
   try {
     const agencyId = req.dbUser!.agencyId;
     const targetId = req.params.userId as string;
-    const { role } = req.body as { role?: string };
-
-    const validRoles = ['ADMIN', 'PRODUCER', 'VIEWER'];
-    if (role && !validRoles.includes(role)) {
-      res.status(400).json({ error: `Invalid role. Must be one of: ${validRoles.join(', ')}` });
-      return;
-    }
+    const { role } = req.body;
 
     // Verify target user is in same agency
     const target = await prisma.user.findFirst({
@@ -167,6 +157,10 @@ router.patch('/:userId', requireAuth, requireRole('ADMIN'), async (req: Request,
         createdAt: true,
       },
     });
+
+    if (updated.authId) {
+      await invalidateUserCache(updated.authId);
+    }
 
     res.json(updated);
   } catch (err) {
@@ -214,6 +208,10 @@ router.delete('/:userId', requireAuth, requireRole('ADMIN'), async (req: Request
       where: { id: targetId },
       data: { isActive: false },
     });
+
+    if (target.authId) {
+      await invalidateUserCache(target.authId);
+    }
 
     res.json({ success: true });
   } catch (err) {

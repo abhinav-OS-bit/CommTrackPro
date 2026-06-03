@@ -148,6 +148,7 @@ model Policy {
   renewalDate   DateTime?
   annualPremium Decimal      @db.Decimal(10, 2)
   status        PolicyStatus @default(ACTIVE)
+  policyYear    Int          @default(1)
   notes         String?
   createdAt     DateTime     @default(now())
   updatedAt     DateTime     @updatedAt
@@ -162,6 +163,7 @@ model Policy {
   @@index([agencyId])
   @@index([carrierId])
   @@index([producerId])
+  @@index([agencyId, carrierId, status])  // reconciliation: active policies per carrier
 }
 
 enum PolicyStatus {
@@ -318,6 +320,7 @@ model CommissionTransaction {
   @@index([producerId])
   @@index([transactionDate])
   @@index([statementId])
+  @@index([agencyId, carrierId, statementPeriod])  // reconciliation: txns per carrier+period
 }
 
 model MissingPayment {
@@ -343,6 +346,7 @@ model MissingPayment {
   @@index([agencyId])
   @@index([carrierId])
   @@index([policyId])
+  @@index([agencyId, carrierId, statementPeriod])  // reconciliation: existing missing-payment lookup
 }
 
 enum MissingReason {

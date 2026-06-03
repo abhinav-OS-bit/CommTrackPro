@@ -26,6 +26,8 @@ async function getWaitUntil() {
   return _waitUntil;
 }
 
+import { env } from '../env';
+
 export function runBackground(task: Promise<unknown> | (() => Promise<unknown>)): void {
   const promise = typeof task === 'function' ? task() : task;
 
@@ -34,7 +36,7 @@ export function runBackground(task: Promise<unknown> | (() => Promise<unknown>))
     console.error('[Background Task Error]', err);
   });
 
-  if (process.env.VERCEL) {
+  if (env.VERCEL) {
     // Fire-and-forget the lazy import; it resolves quickly on subsequent calls
     getWaitUntil().then((waitUntil) => {
       if (waitUntil) {

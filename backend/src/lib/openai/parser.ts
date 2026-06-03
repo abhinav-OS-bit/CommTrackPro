@@ -1,6 +1,7 @@
 import OpenAI from 'openai';
+import { env } from '../../env';
 
-const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+const openai = new OpenAI({ apiKey: env.OPENAI_API_KEY });
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -66,8 +67,8 @@ Return ONLY valid JSON matching the schema. No explanation, no markdown, no code
 
   const isImage = ['.jpg', '.jpeg', '.png'].includes(fileType.toLowerCase());
 
-  const userPrompt = isImage
-    ? `Parse this insurance commission statement from the uploaded image.
+  if (isImage && imageBuffer) {
+    const userPrompt = `Parse this insurance commission statement from the uploaded image.
 ${carrierHint ? `Hint: this statement is from carrier "${carrierHint}"` : ''}
 
 Return JSON in exactly this format:
@@ -88,13 +89,60 @@ Return JSON in exactly this format:
       "confidenceScore": number
     }
   ]
-}`
-    : `Parse this insurance commission statement.
+}`;
+    const mimeType = fileType.toLowerCase() === '.png' ? 'image/png' : 'image/jpeg';
+    const base64Image = imageBuffer.toString('base64');
+    const imageUrl = `data:${mimeType};base64,${base64Image}`;
+
+    const messages: any[] = [
+      { role: 'system', content: systemPrompt },
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: userPrompt },
+          {
+            type: 'image_url',
+            image_url: {
+              url: imageUrl,
+            },
+          },
+        ],
+      },
+    ];
+
+    const response = await openai.chat.completions.create({
+      model: 'gpt-4o',
+      messages,
+      temperature: 0.1,
+      response_format: { type: 'json_object' },
+      max_tokens: 4000,
+    });
+
+    const content = response.choices[0].message.content;
+    if (!content) throw new Error('No response from AI parser');
+    return JSON.parse(content) as ParsedStatement;
+  } else {
+    // ─── Text Chunking Strategy ───────────────────────────────────────────
+    const CHUNK_SIZE = 12000;
+    let chunks: string[] = [];
+
+    for (let i = 0; i < textContent.length; i += CHUNK_SIZE) {
+      chunks.push(textContent.slice(i, i + CHUNK_SIZE));
+    }
+
+    const allRows: ParsedStatementRow[] = [];
+    let carrierName: string | null = null;
+    let statementPeriod: string | null = null;
+    let totalAmount = 0;
+
+    for (let i = 0; i < chunks.length; i++) {
+      const chunk = chunks[i];
+      const userPrompt = `Parse this insurance commission statement (Part ${i + 1} of ${chunks.length}).
 ${carrierHint ? `Hint: this statement is from carrier "${carrierHint}"` : ''}
 
 Statement content:
 ---
-${textContent.slice(0, 12000)}
+${chunk}
 ---
 
 Return JSON in exactly this format:
@@ -117,44 +165,47 @@ Return JSON in exactly this format:
   ]
 }`;
 
-  let messages: any[] = [];
-  if (isImage && imageBuffer) {
-    const mimeType = fileType.toLowerCase() === '.png' ? 'image/png' : 'image/jpeg';
-    const base64Image = imageBuffer.toString('base64');
-    const imageUrl = `data:${mimeType};base64,${base64Image}`;
+      const messages: any[] = [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userPrompt },
+      ];
 
-    messages = [
-      { role: 'system', content: systemPrompt },
-      {
-        role: 'user',
-        content: [
-          { type: 'text', text: userPrompt },
-          {
-            type: 'image_url',
-            image_url: {
-              url: imageUrl,
-            },
-          },
-        ],
-      },
-    ];
-  } else {
-    messages = [
-      { role: 'system', content: systemPrompt },
-      { role: 'user', content: userPrompt },
-    ];
+      try {
+        const response = await openai.chat.completions.create({
+          model: 'gpt-4o',
+          messages,
+          temperature: 0.1,
+          response_format: { type: 'json_object' },
+          max_tokens: 4000,
+        });
+
+        const content = response.choices[0].message.content;
+        if (!content) continue;
+
+        const parsedChunk = JSON.parse(content) as ParsedStatement;
+
+        if (parsedChunk.carrierName && !carrierName) carrierName = parsedChunk.carrierName;
+        if (parsedChunk.statementPeriod && !statementPeriod) statementPeriod = parsedChunk.statementPeriod;
+        if (parsedChunk.totalAmount) totalAmount += parsedChunk.totalAmount;
+
+        if (parsedChunk.rows && parsedChunk.rows.length > 0) {
+          allRows.push(...parsedChunk.rows);
+        }
+      } catch (err) {
+        console.error(`[AI Parser] Error parsing chunk ${i + 1}/${chunks.length}:`, err);
+      }
+    }
+
+    // Re-index rows sequentially across chunks
+    allRows.forEach((row, index) => {
+      row.rowIndex = index;
+    });
+
+    return {
+      carrierName,
+      statementPeriod,
+      totalAmount: totalAmount > 0 ? totalAmount : null,
+      rows: allRows,
+    };
   }
-
-  const response = await openai.chat.completions.create({
-    model: 'gpt-4o',
-    messages,
-    temperature: 0.1,
-    response_format: { type: 'json_object' },
-    max_tokens: 4000,
-  });
-
-  const content = response.choices[0].message.content;
-  if (!content) throw new Error('No response from AI parser');
-
-  return JSON.parse(content) as ParsedStatement;
 }

@@ -8,6 +8,8 @@ import {
   renderStatementToBuffer,
   type ProducerStatementData,
 } from '../lib/pdf-generator/producer-statement';
+import { z } from 'zod';
+import { validateRequest } from '../middleware/validate';
 
 const router = Router();
 
@@ -85,20 +87,21 @@ router.get('/', requireAuth, async (req: Request, res: Response): Promise<void> 
 });
 
 // ─── POST /api/producers ─────────────────────────────────────────────────────
-router.post('/', requireAuth, requireRole('ADMIN'), async (req: Request, res: Response): Promise<void> => {
+const createProducerSchema = z.object({
+  body: z.object({
+    name: z.string().min(1, 'Name is required'),
+    email: z.string().email().optional().nullable(),
+    npn: z.string().optional().nullable(),
+    phone: z.string().optional().nullable(),
+  }),
+});
+
+router.post('/', requireAuth, requireRole('ADMIN'), validateRequest(createProducerSchema), async (req: Request, res: Response): Promise<void> => {
   try {
     const ctx = await getAgencyContext(req, res);
     if (!ctx) return;
 
     const { name, email, npn, phone } = req.body;
-
-    if (!name || typeof name !== 'string') {
-      res.status(400).json({
-        error: 'Validation failed',
-        details: { name: 'Name is required' },
-      });
-      return;
-    }
 
     // Plan limit check
     const allowed = await checkProducerLimit(ctx.agencyId, ctx.planTier);
@@ -214,7 +217,17 @@ router.get('/:id', requireAuth, async (req: Request, res: Response): Promise<voi
 });
 
 // ─── PATCH /api/producers/:id ────────────────────────────────────────────────
-router.patch('/:id', requireAuth, requireRole('ADMIN'), async (req: Request, res: Response): Promise<void> => {
+const updateProducerSchema = z.object({
+  body: z.object({
+    name: z.string().min(1).optional(),
+    email: z.string().email().optional().nullable(),
+    npn: z.string().optional().nullable(),
+    phone: z.string().optional().nullable(),
+    isActive: z.boolean().optional(),
+  }),
+});
+
+router.patch('/:id', requireAuth, requireRole('ADMIN'), validateRequest(updateProducerSchema), async (req: Request, res: Response): Promise<void> => {
   try {
     const ctx = await getAgencyContext(req, res);
     if (!ctx) return;
@@ -278,9 +291,29 @@ router.delete('/:id', requireAuth, requireRole('ADMIN'), async (req: Request, re
 });
 
 // ─── POST /api/producers/:id/split-rules ─────────────────────────────────────
+const createSplitRuleSchema = z.object({
+  body: z.object({
+    carrierId: z.string().optional().nullable(),
+    policyId: z.string().optional().nullable(),
+    splitType: z.enum(['PERCENTAGE', 'FLAT']),
+    splitValue: z.union([z.string(), z.number()]).transform(Number),
+    priority: z.number().int().default(0).optional(),
+  }).refine(data => !(data.policyId && !data.carrierId), {
+    message: 'Carrier is required when a policy is specified',
+    path: ['carrierId']
+  }).refine(data => !(data.splitType === 'PERCENTAGE' && (data.splitValue < 0 || data.splitValue > 100)), {
+    message: 'Percentage must be between 0 and 100',
+    path: ['splitValue']
+  }).refine(data => !(data.splitType === 'FLAT' && data.splitValue <= 0), {
+    message: 'Flat amount must be greater than 0',
+    path: ['splitValue']
+  })
+});
+
 router.post(
   '/:id/split-rules',
   requireAuth,
+  validateRequest(createSplitRuleSchema),
   async (req: Request, res: Response): Promise<void> => {
     try {
       const ctx = await getAgencyContext(req, res);
@@ -297,47 +330,6 @@ router.post(
       }
 
       const { carrierId, policyId, splitType, splitValue, priority } = req.body;
-
-      // Validation
-      if (!splitType || !['PERCENTAGE', 'FLAT'].includes(splitType)) {
-        res.status(400).json({
-          error: 'Validation failed',
-          details: { splitType: 'Must be PERCENTAGE or FLAT' },
-        });
-        return;
-      }
-
-      if (splitValue === undefined || splitValue === null) {
-        res.status(400).json({
-          error: 'Validation failed',
-          details: { splitValue: 'Split value is required' },
-        });
-        return;
-      }
-
-      if (splitType === 'PERCENTAGE' && (Number(splitValue) < 0 || Number(splitValue) > 100)) {
-        res.status(400).json({
-          error: 'Validation failed',
-          details: { splitValue: 'Percentage must be between 0 and 100' },
-        });
-        return;
-      }
-
-      if (splitType === 'FLAT' && Number(splitValue) <= 0) {
-        res.status(400).json({
-          error: 'Validation failed',
-          details: { splitValue: 'Flat amount must be greater than 0' },
-        });
-        return;
-      }
-
-      if (policyId && !carrierId) {
-        res.status(400).json({
-          error: 'Validation failed',
-          details: { carrierId: 'Carrier is required when a policy is specified' },
-        });
-        return;
-      }
 
       const rule = await prisma.splitRule.create({
         data: {
@@ -488,9 +480,16 @@ router.get(
 );
 
 // ─── POST /api/producers/:id/statement/send ──────────────────────────────────
+const sendStatementSchema = z.object({
+  body: z.object({
+    period: z.string().regex(/^\d{4}-\d{2}$/, 'period is required (YYYY-MM)')
+  })
+});
+
 router.post(
   '/:id/statement/send',
   requireAuth,
+  validateRequest(sendStatementSchema),
   async (req: Request, res: Response): Promise<void> => {
     try {
       const ctx = await getAgencyContext(req, res);
@@ -498,14 +497,6 @@ router.post(
 
       const producerId = req.params.id as string;
       const { period } = req.body;
-
-      if (!period || !/^\d{4}-\d{2}$/.test(period)) {
-        res.status(400).json({
-          error: 'Validation failed',
-          details: { period: 'period is required (YYYY-MM)' },
-        });
-        return;
-      }
 
       const producer = await prisma.producer.findFirst({
         where: { id: producerId, agencyId: ctx.agencyId },

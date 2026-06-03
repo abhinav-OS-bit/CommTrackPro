@@ -162,12 +162,7 @@ function calculateExpectedCommission(policy: any): number | null {
   const schedules = policy.carrier.schedules as any[];
   if (!schedules.length) return null;
 
-  const effectiveDate = new Date(policy.effectiveDate);
-  const now = new Date();
-  const monthsSince =
-    (now.getFullYear() - effectiveDate.getFullYear()) * 12 +
-    (now.getMonth() - effectiveDate.getMonth());
-  const policyYear = monthsSince < 12 ? 1 : 2;
+  const policyYear = policy.policyYear || 1;
 
   // Find schedule: exact product type match first, then any match for policyYear
   let schedule = schedules.find(

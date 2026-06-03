@@ -31,3 +31,13 @@ export async function checkProducerLimit(
   });
   return count < PLAN_LIMITS[planTier].maxProducers;
 }
+
+export async function checkUserLimit(
+  agencyId: string,
+  planTier: PlanTier
+): Promise<boolean> {
+  const count = await prisma.user.count({
+    where: { agencyId, isActive: true },
+  });
+  return count < PLAN_LIMITS[planTier].maxUsers;
+}

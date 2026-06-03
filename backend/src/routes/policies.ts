@@ -3,6 +3,8 @@ import { requireAuth, requireRole } from '../middleware/auth';
 import { requireActivePlan } from '../middleware/requireActivePlan';
 import prisma from '../lib/prisma';
 import { getAgencyContext } from '../utils/get-agency';
+import { z } from 'zod';
+import { validateRequest } from '../middleware/validate';
 
 const router = Router();
 
@@ -73,7 +75,23 @@ router.get('/', requireAuth, async (req: Request, res: Response): Promise<void> 
 });
 
 // ─── POST /api/policies ───────────────────────────────────────────────────────
-router.post('/', requireAuth, requireRole('ADMIN'), requireActivePlan, async (req: Request, res: Response): Promise<void> => {
+const createPolicySchema = z.object({
+  body: z.object({
+    carrierId: z.string().min(1, 'Carrier is required'),
+    producerId: z.string().optional().nullable(),
+    policyNumber: z.string().min(1, 'Policy number is required'),
+    insuredName: z.string().min(1, 'Insured name is required'),
+    insuredDob: z.string().optional().nullable(),
+    productType: z.string().min(1, 'Product type is required'),
+    effectiveDate: z.string().min(1, 'Effective date is required'),
+    renewalDate: z.string().optional().nullable(),
+    annualPremium: z.union([z.string(), z.number()]).transform(Number).refine(n => n > 0, 'Annual premium must be > 0'),
+    status: z.string().optional(),
+    notes: z.string().optional().nullable(),
+  }),
+});
+
+router.post('/', requireAuth, requireRole('ADMIN'), requireActivePlan, validateRequest(createPolicySchema), async (req: Request, res: Response): Promise<void> => {
   try {
     const ctx = await getAgencyContext(req, res);
     if (!ctx) return;
@@ -83,20 +101,6 @@ router.post('/', requireAuth, requireRole('ADMIN'), requireActivePlan, async (re
       insuredDob, productType, effectiveDate, renewalDate,
       annualPremium, status, notes,
     } = req.body;
-
-    // Basic validation
-    const errors: Record<string, string> = {};
-    if (!carrierId) errors.carrierId = 'Carrier is required';
-    if (!policyNumber) errors.policyNumber = 'Policy number is required';
-    if (!insuredName) errors.insuredName = 'Insured name is required';
-    if (!productType) errors.productType = 'Product type is required';
-    if (!effectiveDate) errors.effectiveDate = 'Effective date is required';
-    if (!annualPremium || Number(annualPremium) <= 0) errors.annualPremium = 'Annual premium must be > 0';
-
-    if (Object.keys(errors).length > 0) {
-      res.status(400).json({ error: 'Validation failed', details: errors });
-      return;
-    }
 
     // Verify carrier belongs to agency
     const carrier = await prisma.carrier.findFirst({
@@ -202,7 +206,21 @@ router.get('/:id', requireAuth, async (req: Request<{ id: string }>, res: Respon
 });
 
 // ─── PATCH /api/policies/:id ──────────────────────────────────────────────────
-router.patch('/:id', requireAuth, requireRole('ADMIN'), async (req: Request<{ id: string }>, res: Response): Promise<void> => {
+const updatePolicySchema = z.object({
+  body: z.object({
+    insuredName: z.string().min(1).optional(),
+    insuredDob: z.string().optional().nullable(),
+    productType: z.string().min(1).optional(),
+    effectiveDate: z.string().optional(),
+    renewalDate: z.string().optional().nullable(),
+    annualPremium: z.union([z.string(), z.number()]).transform(Number).optional(),
+    status: z.string().optional(),
+    producerId: z.string().optional().nullable(),
+    notes: z.string().optional().nullable(),
+  }),
+});
+
+router.patch('/:id', requireAuth, requireRole('ADMIN'), validateRequest(updatePolicySchema), async (req: Request<{ id: string }>, res: Response): Promise<void> => {
   try {
     const ctx = await getAgencyContext(req, res);
     if (!ctx) return;

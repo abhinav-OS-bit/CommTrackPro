@@ -1,5 +1,7 @@
-import { Router, Request, Response } from 'express';
+import { Router, Request, Response, NextFunction } from 'express';
 import multer from 'multer';
+import { Ratelimit } from '@upstash/ratelimit';
+import { Redis } from '@upstash/redis';
 import { requireAuth } from '../middleware/auth';
 import { requireActivePlan } from '../middleware/requireActivePlan';
 import prisma from '../lib/prisma';
@@ -7,7 +9,7 @@ import { getAgencyContext } from '../utils/get-agency';
 import { supabaseAdmin } from '../lib/supabase';
 import { extractTextFromPDF, extractTextFromExcel, extractTextFromCSV } from '../lib/parsers';
 import { parseStatementWithAI, type ParsedStatement } from '../lib/openai/parser';
-import { calculateSplit } from '../lib/reconciliation/splits';
+import { calculateSplitSync } from '../lib/reconciliation/splits';
 import { runReconciliation } from '../lib/reconciliation/engine';
 import { runBackground } from '../utils/background';
 import { sendStatementParsed } from '../lib/email';
@@ -21,6 +23,99 @@ const upload = multer({
 });
 
 const ALLOWED_EXTENSIONS = ['.pdf', '.xlsx', '.xls', '.csv', '.jpg', '.jpeg', '.png'];
+
+// ─── MIME type allow-list (maps extension → expected MIME types) ─────────────
+const ALLOWED_MIMES: Record<string, string[]> = {
+  '.pdf':  ['application/pdf'],
+  '.xlsx': ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/zip'],
+  '.xls':  ['application/vnd.ms-excel', 'application/octet-stream'],
+  '.csv':  ['text/csv', 'text/plain', 'application/csv', 'application/vnd.ms-excel'],
+  '.jpg':  ['image/jpeg'],
+  '.jpeg': ['image/jpeg'],
+  '.png':  ['image/png'],
+};
+
+// ─── Magic bytes validation ──────────────────────────────────────────────────
+// Checks the first few bytes of the file buffer against known signatures.
+// This prevents a renamed .exe (MZ header) from passing an extension-only check.
+function validateMagicBytes(buffer: Buffer, extension: string): boolean {
+  if (buffer.length < 4) return false;
+
+  switch (extension) {
+    case '.pdf':
+      // PDF starts with %PDF (0x25 0x50 0x44 0x46)
+      return buffer[0] === 0x25 && buffer[1] === 0x50 && buffer[2] === 0x44 && buffer[3] === 0x46;
+
+    case '.xlsx':
+    case '.xls':
+      // XLSX (Office Open XML) is a ZIP archive: starts with PK\x03\x04
+      // XLS (legacy BIFF) starts with D0 CF 11 E0 (OLE2 compound doc)
+      const isZip = buffer[0] === 0x50 && buffer[1] === 0x4B && buffer[2] === 0x03 && buffer[3] === 0x04;
+      const isOle = buffer[0] === 0xD0 && buffer[1] === 0xCF && buffer[2] === 0x11 && buffer[3] === 0xE0;
+      return isZip || isOle;
+
+    case '.png':
+      // PNG starts with \x89PNG (0x89 0x50 0x4E 0x47)
+      return buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4E && buffer[3] === 0x47;
+
+    case '.jpg':
+    case '.jpeg':
+      // JPEG starts with FF D8 FF
+      return buffer[0] === 0xFF && buffer[1] === 0xD8 && buffer[2] === 0xFF;
+
+    case '.csv':
+      // CSV is plain text — no standard magic bytes.
+      // Reject if it has known executable signatures (MZ for PE, ELF, etc.)
+      const isMZ  = buffer[0] === 0x4D && buffer[1] === 0x5A; // Windows PE (.exe/.dll)
+      const isELF = buffer[0] === 0x7F && buffer[1] === 0x45 && buffer[2] === 0x4C && buffer[3] === 0x46;
+      return !isMZ && !isELF;
+
+    default:
+      return false;
+  }
+}
+
+import { env } from '../env';
+
+// ─── Per-user upload rate limiter ────────────────────────────────────────────
+// 10 uploads per hour per authenticated user. Placed AFTER requireAuth so
+// req.user.id is available as the rate-limit key.
+let ratelimit: Ratelimit | null = null;
+if (env.UPSTASH_REDIS_REST_URL && env.UPSTASH_REDIS_REST_TOKEN) {
+  ratelimit = new Ratelimit({
+    redis: new Redis({
+      url: env.UPSTASH_REDIS_REST_URL,
+      token: env.UPSTASH_REDIS_REST_TOKEN,
+    }),
+    limiter: Ratelimit.slidingWindow(10, '1 h'),
+    analytics: true,
+  });
+} else {
+  console.warn('⚠️ Upstash Redis env vars not set. Upload rate limiting disabled.');
+}
+
+const uploadLimiter = async (req: Request, res: Response, next: NextFunction) => {
+  if (!ratelimit) {
+    return next();
+  }
+  
+  const key = req.user?.id ?? req.ip ?? 'unknown';
+  try {
+    const { success, limit, reset, remaining } = await ratelimit.limit(key);
+    res.setHeader('X-RateLimit-Limit', limit.toString());
+    res.setHeader('X-RateLimit-Remaining', remaining.toString());
+    res.setHeader('X-RateLimit-Reset', reset.toString());
+
+    if (!success) {
+      res.status(429).json({ error: 'Upload limit reached (10 per hour). Please try again later.' });
+      return;
+    }
+    next();
+  } catch (err) {
+    console.error('[uploadLimiter] error:', err);
+    next();
+  }
+};
 
 // ─── Helper: async statement processing ──────────────────────────────────────
 
@@ -89,13 +184,23 @@ async function processStatementAsync(
       where: { agencyId, ...(carrierId ? { carrierId } : {}) },
       select: { id: true, policyNumber: true },
     });
+    
+    // exact map
     const policyMap = new Map(policies.map((p) => [p.policyNumber.toLowerCase(), p.id]));
+    // normalized map (strips non-alphanumeric characters)
+    const normalize = (p: string) => p.replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+    const normalizedPolicyMap = new Map(policies.map((p) => [normalize(p.policyNumber), p.id]));
 
     // Build match updates keyed by rowIndex so we can look up the DB id
     const matchUpdates: Array<Promise<unknown>> = [];
     for (const parsedRow of parsed.rows) {
       if (parsedRow.policyNumber) {
-        const matchId = policyMap.get(parsedRow.policyNumber.toLowerCase());
+        // Try exact first, then normalized
+        let matchId = policyMap.get(parsedRow.policyNumber.toLowerCase());
+        if (!matchId) {
+          matchId = normalizedPolicyMap.get(normalize(parsedRow.policyNumber));
+        }
+        
         if (matchId) {
           matchUpdates.push(
             prisma.statementRow.updateMany({
@@ -153,6 +258,7 @@ async function processStatementAsync(
 router.post(
   '/upload',
   requireAuth,
+  uploadLimiter,     // Per-user rate limit: 10 uploads/hour (after requireAuth so user ID is available)
   upload.single('file'),
   async (req: Request, res: Response): Promise<void> => {
     try {
@@ -165,9 +271,23 @@ router.post(
         return;
       }
 
+      // 1. Extension check
       const fileExt = '.' + (file.originalname.split('.').pop()?.toLowerCase() ?? '');
       if (!ALLOWED_EXTENSIONS.includes(fileExt)) {
         res.status(400).json({ error: 'Invalid file type' });
+        return;
+      }
+
+      // 2. MIME type check (multer-reported MIME must match the claimed extension)
+      const allowedMimes = ALLOWED_MIMES[fileExt];
+      if (!allowedMimes || !allowedMimes.includes(file.mimetype)) {
+        res.status(400).json({ error: 'File MIME type does not match the file extension' });
+        return;
+      }
+
+      // 3. Magic bytes check (prevents renamed executables like .exe → .pdf)
+      if (!validateMagicBytes(file.buffer, fileExt)) {
+        res.status(400).json({ error: 'File content does not match the expected format' });
         return;
       }
 
@@ -489,9 +609,8 @@ router.post(
       const statementPeriod = statement.statementPeriod ?? currentPeriod;
 
       // ── Build transaction payloads + row→transaction pairs ──────────────────
-      // calculateSplit is now synchronous once rules are preloaded, so we use
-      // a plain for-loop (no await) to build the data arrays first.
-      // ── Build transaction payloads + row→transaction pairs ──────────────────
+      // Fully synchronous loop — calculateSplitSync uses preloaded rules,
+      // so no DB calls or microtask yields per row.
       const transactionsToCreate: any[] = [];
       const rowToTxMapping: { rowId: string; txId: string }[] = [];
       const uniqueCarrierIds = new Set<string>();
@@ -510,8 +629,7 @@ router.post(
         const producerId = matchedPolicy?.producerId ?? null;
 
         const agencyCommission = Number(row.parsedCommission ?? 0);
-        const { producerAmount, agencyNet } = await calculateSplit(
-          ctx.agencyId,
+        const { producerAmount, agencyNet } = calculateSplitSync(
           rowCarrierId,
           policyId,
           producerId,
@@ -555,14 +673,25 @@ router.post(
           });
         }
 
-        // 2. Link each StatementRow to its transactionId
-        // While still sequential, this is 1 write per row instead of 2, 
-        // and doesn't wait for the transaction creation response each time.
-        for (const { rowId, txId } of rowToTxMapping) {
-          await tx.statementRow.update({
-            where: { id: rowId },
-            data: { transactionId: txId },
-          });
+        // 2. Bulk-link each StatementRow to its transactionId in ONE query
+        //    Uses a Postgres UPDATE ... FROM (VALUES ...) join pattern to
+        //    replace the previous O(n) sequential updates that caused timeouts.
+        if (rowToTxMapping.length > 0) {
+          const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+          for (const { rowId, txId } of rowToTxMapping) {
+            if (!uuidRegex.test(txId)) throw new Error(`Invalid txId: ${txId}`);
+          }
+
+          const valuesClauses = rowToTxMapping
+            .map(({ rowId, txId }) => `('${rowId}', '${txId}')`)
+            .join(', ');
+
+          await tx.$executeRawUnsafe(`
+            UPDATE "StatementRow" AS sr
+            SET "transactionId" = v.tx_id::text
+            FROM (VALUES ${valuesClauses}) AS v(row_id, tx_id)
+            WHERE sr.id = v.row_id::text
+          `);
         }
 
         // 3. Bulk-mark non-skipped rows as CONFIRMED

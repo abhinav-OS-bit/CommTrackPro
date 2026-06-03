@@ -9,13 +9,14 @@ const router = Router();
 // Lemon Squeezy requires the raw body to verify the webhook signature.
 // This route should be mounted before express.json() middleware.
 import express from 'express';
+import { env } from '../env';
 
 router.post(
   '/lemonsqueezy',
   express.raw({ type: 'application/json' }),
   async (req: Request, res: Response): Promise<void> => {
     try {
-      const secret = process.env.LEMON_SQUEEZY_WEBHOOK_SECRET;
+      const secret = env.LEMON_SQUEEZY_WEBHOOK_SECRET;
       if (!secret) {
         res.status(500).json({ error: 'Webhook secret not configured' });
         return;
@@ -55,10 +56,10 @@ router.post(
           const endsAt = attributes.ends_at ? new Date(attributes.ends_at) : null;
           
           let planTier: PlanTier = 'TRIAL';
-          if (variantId === process.env.LS_VARIANT_SOLO) planTier = 'SOLO';
-          else if (variantId === process.env.LS_VARIANT_AGENCY) planTier = 'AGENCY';
-          else if (variantId === process.env.LS_VARIANT_AGENCY_PRO) planTier = 'AGENCY_PRO';
-          else if (variantId === process.env.LS_VARIANT_ENTERPRISE) planTier = 'ENTERPRISE';
+          if (variantId === env.LS_VARIANT_SOLO) planTier = 'SOLO';
+          else if (variantId === env.LS_VARIANT_AGENCY) planTier = 'AGENCY';
+          else if (variantId === env.LS_VARIANT_AGENCY_PRO) planTier = 'AGENCY_PRO';
+          else if (variantId === env.LS_VARIANT_ENTERPRISE) planTier = 'ENTERPRISE';
 
           let isActive = false;
           if (['active', 'past_due', 'on_trial'].includes(status)) {

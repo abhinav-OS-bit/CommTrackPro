@@ -5,9 +5,10 @@ import { getAgencyContext } from '../utils/get-agency';
 import { PLAN_LIMITS } from '../utils/plan-limits';
 import type { PlanTier } from '@prisma/client';
 import { lemonSqueezySetup, createCheckout } from '@lemonsqueezy/lemonsqueezy.js';
+import { env } from '../env';
 
 lemonSqueezySetup({
-  apiKey: process.env.LEMON_SQUEEZY_API_KEY || '',
+  apiKey: env.LEMON_SQUEEZY_API_KEY || '',
 });
 
 const router = Router();
@@ -116,17 +117,17 @@ router.post(
         return;
       }
 
-      const storeId = process.env.LEMON_SQUEEZY_STORE_ID;
+      const storeId = env.LEMON_SQUEEZY_STORE_ID;
       if (!storeId) {
         res.status(500).json({ error: 'Lemon Squeezy store ID not configured' });
         return;
       }
 
       const variantMap: Record<string, string> = {
-        SOLO: process.env.LS_VARIANT_SOLO || '1',
-        AGENCY: process.env.LS_VARIANT_AGENCY || '2',
-        AGENCY_PRO: process.env.LS_VARIANT_AGENCY_PRO || '3',
-        ENTERPRISE: process.env.LS_VARIANT_ENTERPRISE || '4',
+        SOLO: env.LS_VARIANT_SOLO || '1',
+        AGENCY: env.LS_VARIANT_AGENCY || '2',
+        AGENCY_PRO: env.LS_VARIANT_AGENCY_PRO || '3',
+        ENTERPRISE: env.LS_VARIANT_ENTERPRISE || '4',
       };
       
       const variantId = variantMap[planTier];

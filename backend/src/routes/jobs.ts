@@ -2,11 +2,13 @@ import { Router, Request, Response } from 'express';
 import prisma from '../lib/prisma';
 import { sendRenewalReminder, sendWeeklySummary } from '../lib/email';
 
+import { env } from '../env';
+
 const router = Router();
 
 /** Shared auth guard for cron endpoints. */
 function verifyCronSecret(req: Request, res: Response): boolean {
-  const secret = process.env.JOB_SECRET;
+  const secret = env.JOB_SECRET;
   if (secret && req.headers['x-job-secret'] !== secret) {
     res.status(401).json({ error: 'Unauthorized' });
     return false;
@@ -135,6 +137,57 @@ router.get('/weekly-summary', async (req: Request, res: Response): Promise<void>
     res.json({ agenciesProcessed: agencies.length, emailsSent: emailPromises.length });
   } catch (err) {
     console.error('[Job: weekly-summary] Failed', err);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+/**
+ * GET /api/jobs/update-policy-years
+ * Intended to be called by a cron service once per day.
+ * Recalculates and updates the policyYear for all ACTIVE policies 
+ * if their anniversary has passed.
+ */
+router.get('/update-policy-years', async (req: Request, res: Response): Promise<void> => {
+  if (!verifyCronSecret(req, res)) return;
+
+  try {
+    const activePolicies = await prisma.policy.findMany({
+      where: { status: 'ACTIVE' },
+      select: { id: true, effectiveDate: true, policyYear: true },
+    });
+
+    const now = new Date();
+    let updatedCount = 0;
+
+    const updates: any[] = [];
+
+    for (const policy of activePolicies) {
+      const effectiveDate = new Date(policy.effectiveDate);
+      const monthsSince =
+        (now.getFullYear() - effectiveDate.getFullYear()) * 12 +
+        (now.getMonth() - effectiveDate.getMonth());
+      const calculatedYear = monthsSince < 12 ? 1 : Math.floor(monthsSince / 12) + 1;
+
+      if (calculatedYear !== policy.policyYear && calculatedYear > 0) {
+        updates.push(
+          prisma.policy.update({
+            where: { id: policy.id },
+            data: { policyYear: calculatedYear },
+          })
+        );
+        updatedCount++;
+      }
+    }
+
+    // Batch update
+    const batchSize = 100;
+    for (let i = 0; i < updates.length; i += batchSize) {
+      await prisma.$transaction(updates.slice(i, i + batchSize));
+    }
+
+    res.json({ processed: activePolicies.length, updated: updatedCount });
+  } catch (err) {
+    console.error('[Job: update-policy-years] Failed', err);
     res.status(500).json({ error: 'Internal server error' });
   }
 });

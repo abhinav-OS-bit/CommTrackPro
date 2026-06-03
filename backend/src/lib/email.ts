@@ -1,8 +1,9 @@
 import { Resend } from 'resend';
+import { env } from '../env';
 
-const resend = new Resend(process.env.RESEND_API_KEY);
-const fromEmail = process.env.RESEND_FROM_EMAIL || 'onboarding@resend.dev';
-const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:3000';
+const resend = new Resend(env.RESEND_API_KEY);
+const fromEmail = env.RESEND_FROM_EMAIL;
+const frontendUrl = env.FRONTEND_URL;
 
 /**
  * Sends a weekly summary email to an agency's admin users.

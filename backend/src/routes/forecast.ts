@@ -52,6 +52,7 @@ router.get('/', requireAuth, async (req: Request, res: Response): Promise<void> 
         renewalDate: true,
         effectiveDate: true,
         productType: true,
+        policyYear: true,
       },
     });
 
@@ -108,9 +109,8 @@ router.get('/', requireAuth, async (req: Request, res: Response): Promise<void> 
       for (const policy of activePolicies) {
         const monthlyPremium = Number(policy.annualPremium) / 12;
 
-        // Calculate policy year from effective date
-        const effectiveYear = new Date(policy.effectiveDate).getFullYear();
-        const policyYear = now.getFullYear() - effectiveYear + 1;
+        // Use explicit policy year
+        const policyYear = policy.policyYear || 1;
 
         // Try exact match first, then generic
         const exactKey = `${policy.carrierId}:${policy.productType.toLowerCase()}:${policyYear}`;

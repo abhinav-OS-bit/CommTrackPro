@@ -2,28 +2,22 @@ import { Router, Request, Response } from 'express';
 import { requireAuth } from '../middleware/auth';
 import prisma from '../lib/prisma';
 import { sendWelcomeEmail } from '../lib/email';
+import { z } from 'zod';
+import { validateRequest } from '../middleware/validate';
 
 const router = Router();
 
-/**
- * POST /api/onboarding
- * Called immediately after Supabase signup to create Agency + User records in the DB.
- * Body: { agencyName: string; userName: string }
- */
-router.post('/', requireAuth, async (req: Request, res: Response): Promise<void> => {
-  try {
-    const { agencyName, userName } = req.body as {
-      agencyName?: string;
-      userName?: string;
-    };
+// ─── POST /api/onboarding ─────────────────────────────────────────────────────
+const onboardingSchema = z.object({
+  body: z.object({
+    agencyName: z.string().min(1, 'Required'),
+    userName: z.string().min(1, 'Required'),
+  }),
+});
 
-    if (!agencyName || !userName) {
-      res.status(400).json({
-        error: 'Validation failed',
-        details: { agencyName: 'Required', userName: 'Required' },
-      });
-      return;
-    }
+router.post('/', requireAuth, validateRequest(onboardingSchema), async (req: Request, res: Response): Promise<void> => {
+  try {
+    const { agencyName, userName } = req.body;
 
     // Prevent duplicates
     const existing = await prisma.user.findUnique({

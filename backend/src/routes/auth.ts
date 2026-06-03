@@ -1,6 +1,8 @@
 import { Router, Request, Response } from 'express';
 import { requireAuth } from '../middleware/auth';
 import prisma from '../lib/prisma';
+import { z } from 'zod';
+import { validateRequest } from '../middleware/validate';
 
 const router = Router();
 
@@ -87,11 +89,15 @@ router.get('/me', requireAuth, async (req: Request, res: Response): Promise<void
   }
 });
 
-/**
- * PATCH /api/auth/profile
- * Updates the user's profile and notification preferences.
- */
-router.patch('/profile', requireAuth, async (req: Request, res: Response): Promise<void> => {
+// ─── PATCH /api/auth/profile ──────────────────────────────────────────────────
+const updateProfileSchema = z.object({
+  body: z.object({
+    name: z.string().min(1).optional(),
+    notificationPrefs: z.any().optional(),
+  }),
+});
+
+router.patch('/profile', requireAuth, validateRequest(updateProfileSchema), async (req: Request, res: Response): Promise<void> => {
   try {
     const { name, notificationPrefs } = req.body;
     
