@@ -44,7 +44,7 @@ export function WalkthroughWelcome() {
           {/* Content */}
           <div className="space-y-2">
             <h2 className="text-2xl font-bold text-slate-900">
-              Welcome to CommTrack Pro! 👋
+              Welcome to CommiFlow! 👋
             </h2>
             <p className="text-slate-500 text-sm leading-relaxed">
               We've prepared a quick interactive tour to show you how to upload statements, track policies, and find missing commissions.

@@ -48,7 +48,7 @@ export default function Navbar() {
             </svg>
           </div>
           <span className="text-lg font-semibold text-white tracking-tight">
-            CommTrack <span className="text-[#adc6ff]">Pro</span>
+            Commi<span className="text-[#adc6ff]">Flow</span>
           </span>
         </Link>
 

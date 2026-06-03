@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 
 export const metadata: Metadata = {
-  title: 'CommTrack Pro — Commission Tracking for the Modern Agency',
+  title: 'CommiFlow — Commission Tracking for the Modern Agency',
   description: 'Precision analytics, automated ledger reconciliation, and real-time insights engineered for high-stakes insurance environments.',
 };
 

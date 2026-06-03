@@ -44,7 +44,7 @@ export function Header() {
 
   const segments = pathname.split('/').filter(Boolean);
   const last = segments[segments.length - 1] ?? 'dashboard';
-  const title = pageTitles[last] ?? 'CommTrack Pro';
+  const title = pageTitles[last] ?? 'CommiFlow';
 
   const initials = userName
     ? userName

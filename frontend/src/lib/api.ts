@@ -1,5 +1,5 @@
 /**
- * Typed API client for CommTrack Pro frontend.
+ * Typed API client for CommiFlow frontend.
  * All requests go to the Express backend at NEXT_PUBLIC_API_URL.
  * The Supabase access token is automatically attached as a Bearer header.
  */
@@ -37,6 +37,14 @@ async function getAuthHeaders(): Promise<HeadersInit> {
   return headers;
 }
 
+/**
+ * Clear the cached auth headers. Call this after login/signup so that
+ * subsequent API calls pick up the fresh Supabase session token.
+ */
+export function clearAuthCache() {
+  cachedAuthHeaders = null;
+}
+
 async function apiFetch<T>(
   path: string,
   options: RequestInit = {}
@@ -51,6 +59,12 @@ async function apiFetch<T>(
   });
 
   if (!res.ok) {
+    if (res.status === 401 && typeof window !== 'undefined') {
+      clearAuthCache();
+      const supabase = createClient();
+      supabase.auth.signOut().catch(() => {});
+    }
+
     const body = await res.json().catch(() => ({ error: res.statusText }));
     const err = new Error(body.error ?? `API error ${res.status}`) as Error & {
       status: number;

@@ -41,7 +41,7 @@ export const WALKTHROUGH_STEPS: WalkthroughStep[] = [
   {
     target: 'sidebar-brand',
     page: '/dashboard',
-    title: 'CommTrack Pro',
+    title: 'CommiFlow',
     description:
       'Welcome! This is your command center for insurance commission tracking. All sections of the app are organized in this sidebar — let\'s walk through each one.',
     icon: DollarSign,
@@ -177,7 +177,7 @@ export const WALKTHROUGH_STEPS: WalkthroughStep[] = [
     page: '/statements',
     title: 'Upload Statement',
     description:
-      'This is the heart of CommTrack Pro! Upload any carrier commission statement — PDF, Excel, or CSV — and our AI will parse and match it to your policies automatically.',
+      'This is the heart of CommiFlow! Upload any carrier commission statement — PDF, Excel, or CSV — and our AI will parse and match it to your policies automatically.',
     icon: Upload,
     placement: 'bottom',
   },

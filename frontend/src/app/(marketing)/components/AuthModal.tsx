@@ -6,7 +6,7 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { createClient } from '@/lib/supabase/client';
-import { createOnboarding } from '@/lib/api';
+import { createOnboarding, clearAuthCache } from '@/lib/api';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { Eye, EyeOff, Loader2 } from 'lucide-react';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
@@ -79,6 +79,7 @@ export default function AuthModal() {
       return;
     }
 
+    clearAuthCache();
     closeAuthModal();
     router.push('/dashboard');
     router.refresh();
@@ -115,6 +116,7 @@ export default function AuthModal() {
       return;
     }
 
+    clearAuthCache();
     closeAuthModal();
     router.push('/dashboard');
     router.refresh();

@@ -1,8 +1,8 @@
 import type { Metadata } from 'next';
 
 export const metadata: Metadata = {
-  title: 'Sign In — CommTrack Pro',
-  description: 'Sign in to your CommTrack Pro account',
+  title: 'Sign In — CommiFlow',
+  description: 'Sign in to your CommiFlow account',
 };
 
 export default function AuthLayout({
@@ -36,7 +36,7 @@ export default function AuthLayout({
             </svg>
           </div>
           <h1 className="text-2xl font-bold text-white tracking-tight">
-            CommTrack Pro
+            CommiFlow
           </h1>
           <p className="text-slate-400 text-sm mt-1">
             Insurance Commission Tracking
@@ -49,7 +49,7 @@ export default function AuthLayout({
         </div>
 
         <p className="text-center text-slate-500 text-xs mt-6">
-          © {new Date().getFullYear()} CommTrack Pro. All rights reserved.
+          © {new Date().getFullYear()} CommiFlow. All rights reserved.
         </p>
       </div>
     </div>

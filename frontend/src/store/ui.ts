@@ -50,12 +50,12 @@ export const useUIStore = create<UIStore>((set) => ({
   goToStep: (step) => set({ walkthroughStep: step }),
 
   endWalkthrough: () => {
-    try { localStorage.setItem('commtrack_walkthrough_completed', 'true'); } catch {}
+    try { localStorage.setItem('commiflow_walkthrough_completed', 'true'); } catch {}
     set({ walkthroughActive: false, walkthroughStep: 0, walkthroughShowWelcome: false });
   },
 
   dismissWelcome: () => {
-    try { localStorage.setItem('commtrack_walkthrough_completed', 'true'); } catch {}
+    try { localStorage.setItem('commiflow_walkthrough_completed', 'true'); } catch {}
     set({ walkthroughShowWelcome: false });
   },
 
@@ -63,7 +63,7 @@ export const useUIStore = create<UIStore>((set) => ({
 
   checkFirstVisit: () => {
     try {
-      const completed = localStorage.getItem('commtrack_walkthrough_completed');
+      const completed = localStorage.getItem('commiflow_walkthrough_completed');
       if (!completed) {
         set({ walkthroughShowWelcome: true });
       }

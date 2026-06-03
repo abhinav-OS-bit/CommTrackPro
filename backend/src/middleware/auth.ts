@@ -23,17 +23,13 @@ declare global {
 
 import { env } from '../env';
 
-// ── JWT secret for HS256 signature verification ────────────────────────────
-// Supabase signs tokens with HS256 using a shared secret.
-// This MUST be set in the environment — without it, the server refuses to start.
-const JWT_SECRET = env.SUPABASE_JWT_SECRET;
-if (!JWT_SECRET) {
-  console.error(
-    '❌  SUPABASE_JWT_SECRET is not set. ' +
-    'Get it from Supabase Dashboard → Settings → API → JWT Secret. ' +
-    'The server will reject ALL authenticated requests until this is configured.'
-  );
+const SUPABASE_URL = env.SUPABASE_URL;
+const SUPABASE_ANON_KEY = env.SUPABASE_ANON_KEY || env.SUPABASE_SERVICE_ROLE_KEY;
+if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
+  console.error('❌ SUPABASE_URL or SUPABASE_ANON_KEY is not set.');
 }
+import { createClient } from '@supabase/supabase-js';
+const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
 import { Redis } from '@upstash/redis';
 
@@ -68,8 +64,8 @@ export async function requireAuth(
   res: Response,
   next: NextFunction
 ): Promise<void> {
-  if (!JWT_SECRET) {
-    res.status(500).json({ error: 'Server misconfigured: JWT secret not set' });
+  if (!SUPABASE_URL) {
+    res.status(500).json({ error: 'Server misconfigured: Supabase URL not set' });
     return;
   }
 
@@ -80,6 +76,7 @@ export async function requireAuth(
   }
 
   const token = header.slice(7);
+  console.error('[requireAuth] DEBUG Token received:', token);
 
   // 1. Verify the JWT — check cache first, then cryptographically verify
   let payload: any;
@@ -96,33 +93,26 @@ export async function requireAuth(
   }
 
   if (!payload) {
-    try {
-      // jwt.verify() checks the HS256 signature AND expiration (via `exp` claim).
-      // If the signature doesn't match the secret, this throws immediately.
-      payload = jwt.verify(token, JWT_SECRET, {
-        algorithms: ['HS256'],
-      });
-      if (!payload || !payload.sub) {
-        res.status(401).json({ error: 'Invalid token: missing subject' });
+      const { data, error } = await supabase.auth.getUser(token);
+      
+      if (error || !data.user) {
+        console.error('[requireAuth] Invalid token from Supabase API:', error?.message);
+        res.status(401).json({ error: 'Invalid token' });
         return;
       }
+      
+      payload = {
+        sub: data.user.id,
+        email: data.user.email,
+      };
+
       // Cache the verified payload so we don't re-verify on every request
       if (redis) {
         redis.set(`token:${token}`, payload, { ex: TOKEN_CACHE_TTL_SEC }).catch(err => {
           console.error('[requireAuth] Redis set token error:', err);
         });
       }
-    } catch (err: any) {
-      // jwt.verify throws specific error types we can surface cleanly
-      if (err.name === 'TokenExpiredError') {
-        res.status(401).json({ error: 'Token expired' });
-      } else if (err.name === 'JsonWebTokenError') {
-        res.status(401).json({ error: 'Invalid token signature' });
-      } else {
-        res.status(401).json({ error: 'Invalid token' });
-      }
-      return;
-    }
+
   }
 
   req.user = {

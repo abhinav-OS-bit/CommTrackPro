@@ -90,7 +90,7 @@ export default function DashboardPage() {
         </div>
         <div className="text-center max-w-md">
           <h2 className="text-2xl font-bold text-slate-900 mb-2">
-            Welcome to CommTrack Pro
+            Welcome to CommiFlow
           </h2>
           <p className="text-slate-500 mb-6">
             Upload your first carrier statement to start tracking commissions.

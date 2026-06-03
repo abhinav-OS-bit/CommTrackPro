@@ -13,7 +13,7 @@ export default function Footer() {
                 </svg>
               </div>
               <span className="text-lg font-semibold text-white tracking-tight">
-                CommTrack <span className="text-[#adc6ff]">Pro</span>
+                Commi<span className="text-[#adc6ff]">Flow</span>
               </span>
             </Link>
             <p className="text-sm text-[#8c909f] max-w-xs leading-relaxed">
@@ -51,7 +51,7 @@ export default function Footer() {
 
         <div className="pt-8 border-t border-white/[0.04] flex flex-col md:flex-row justify-between items-center gap-4">
           <p className="text-sm text-[#8c909f]">
-            © {new Date().getFullYear()} CommTrack Pro. All rights reserved.
+            © {new Date().getFullYear()} CommiFlow. All rights reserved.
           </p>
           <div className="flex gap-4">
             {/* Social icons placeholders */}

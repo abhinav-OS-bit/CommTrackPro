@@ -259,7 +259,7 @@ export default function BillingPage() {
                   <AlertTriangle className="h-5 w-5 text-yellow-200 flex-shrink-0" />
                   <span className="text-sm">
                     {trialDaysLeft === 0
-                      ? 'Your trial has expired. Upgrade to keep using CommTrack Pro.'
+                      ? 'Your trial has expired. Upgrade to keep using CommiFlow.'
                       : `${trialDaysLeft} day${trialDaysLeft !== 1 ? 's' : ''} remaining in your trial.`}
                   </span>
                 </div>

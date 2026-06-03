@@ -52,7 +52,7 @@ export default function FeaturesSection() {
             What We Offer
           </h2>
           <p className="text-lg text-[#8c909f] leading-relaxed">
-            CommTrack Pro delivers a command-center experience for managing complex commission structures. Eliminate discrepancies, automate reconciliation, and gain total financial visibility.
+            CommiFlow delivers a command-center experience for managing complex commission structures. Eliminate discrepancies, automate reconciliation, and gain total financial visibility.
           </p>
         </AnimatedElement>
 
