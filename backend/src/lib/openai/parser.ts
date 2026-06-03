@@ -13,13 +13,13 @@ export interface ParsedStatementRow {
   premium: number | null;
   commissionAmount: number | null;
   paymentType:
-    | 'NEW_BUSINESS'
-    | 'RENEWAL'
-    | 'BONUS'
-    | 'OVERRIDE'
-    | 'CHARGEBACK'
-    | 'ADJUSTMENT'
-    | null;
+  | 'NEW_BUSINESS'
+  | 'RENEWAL'
+  | 'BONUS'
+  | 'OVERRIDE'
+  | 'CHARGEBACK'
+  | 'ADJUSTMENT'
+  | null;
   effectiveDate: string | null; // YYYY-MM-DD
   confidenceScore: number; // 0.0 – 1.0
 }
@@ -115,7 +115,7 @@ Return JSON in exactly this format:
       messages,
       temperature: 0.1,
       response_format: { type: 'json_object' },
-      max_tokens: 4000,
+      max_tokens: 8000,
     });
 
     const content = response.choices[0].message.content;
@@ -176,7 +176,7 @@ Return JSON in exactly this format:
           messages,
           temperature: 0.1,
           response_format: { type: 'json_object' },
-          max_tokens: 4000,
+          max_tokens: 8000,
         });
 
         const content = response.choices[0].message.content;
