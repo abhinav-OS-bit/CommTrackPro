@@ -1,5 +1,6 @@
 import prisma from '../prisma';
 import { sendMissingPaymentDetected } from '../email';
+import { calculatePolicyYear } from '../policyYear';
 
 /**
  * Run reconciliation for a given carrier + statement period.
@@ -162,7 +163,9 @@ function calculateExpectedCommission(policy: any): number | null {
   const schedules = policy.carrier.schedules as any[];
   if (!schedules.length) return null;
 
-  const policyYear = policy.policyYear || 1;
+  // Compute policy year from effectiveDate rather than relying on the DB
+  // column, which is only updated by a daily cron job and may be stale.
+  const policyYear = calculatePolicyYear(policy.effectiveDate);
 
   // Find schedule: exact product type match first, then any match for policyYear
   let schedule = schedules.find(

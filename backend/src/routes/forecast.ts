@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import { requireAuth } from '../middleware/auth';
 import prisma from '../lib/prisma';
 import { getAgencyContext } from '../utils/get-agency';
+import { calculatePolicyYear } from '../lib/policyYear';
 
 const router = Router();
 
@@ -109,8 +110,9 @@ router.get('/', requireAuth, async (req: Request, res: Response): Promise<void> 
       for (const policy of activePolicies) {
         const monthlyPremium = Number(policy.annualPremium) / 12;
 
-        // Use explicit policy year
-        const policyYear = policy.policyYear || 1;
+        // Compute policy year from effectiveDate rather than relying on the
+        // DB column, which is only updated by a daily cron job and may be stale.
+        const policyYear = calculatePolicyYear(policy.effectiveDate);
 
         // Try exact match first, then generic
         const exactKey = `${policy.carrierId}:${policy.productType.toLowerCase()}:${policyYear}`;

@@ -152,7 +152,7 @@ Return JSON in exactly this format:
     ],
     temperature: 0.1,
     response_format: { type: 'json_object' },
-    max_tokens: 4000
+    max_tokens: 8000
   });
 
   const content = response.choices[0].message.content;

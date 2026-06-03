@@ -66,6 +66,7 @@ backend/
         engine.ts
         splits.ts
       email.ts
+      policyYear.ts
       prisma.ts
       supabase.ts
     middleware/
@@ -278,6 +279,25 @@ test_statement.csv
 
 <files>
 This section contains the contents of the repository's files.
+
+<file path="backend/src/lib/policyYear.ts">
+/**
+ * Calculate the current policy year from the effective date.
+ *
+ * Year 1 = first 12 months, Year 2 = months 12–23, etc.
+ * This mirrors the logic in the `update-policy-years` cron job but can be
+ * called inline so that callers are correct even when the cron hasn't run.
+ */
+export function calculatePolicyYear(effectiveDate: Date | string): number {
+  const eff = new Date(effectiveDate);
+  const now = new Date();
+  const monthsSince =
+    (now.getFullYear() - eff.getFullYear()) * 12 +
+    (now.getMonth() - eff.getMonth());
+  if (monthsSince < 12) return 1;
+  return Math.floor(monthsSince / 12) + 1;
+}
+</file>
 
 <file path="backend/prisma/migrations/20260422231520_init/migration.sql">
 -- CreateEnum
@@ -10735,7 +10755,7 @@ Return JSON in exactly this format:
     ],
     temperature: 0.1,
     response_format: { type: 'json_object' },
-    max_tokens: 4000
+    max_tokens: 8000
   });
 
   const content = response.choices[0].message.content;
@@ -18098,220 +18118,6 @@ export async function getMeServer() {
 }
 </file>
 
-<file path="backend/src/lib/openai/parser.ts">
-import OpenAI from 'openai';
-import { env } from '../../env';
-
-const openai = new OpenAI({ apiKey: env.OPENAI_API_KEY });
-
-// ─── Types ────────────────────────────────────────────────────────────────────
-
-export interface ParsedStatementRow {
-  rowIndex: number;
-  policyNumber: string | null;
-  insuredName: string | null;
-  productType: string | null;
-  premium: number | null;
-  commissionAmount: number | null;
-  paymentType:
-    | 'NEW_BUSINESS'
-    | 'RENEWAL'
-    | 'BONUS'
-    | 'OVERRIDE'
-    | 'CHARGEBACK'
-    | 'ADJUSTMENT'
-    | null;
-  effectiveDate: string | null; // YYYY-MM-DD
-  confidenceScore: number; // 0.0 – 1.0
-}
-
-export interface ParsedStatement {
-  carrierName: string | null;
-  statementPeriod: string | null; // YYYY-MM
-  totalAmount: number | null;
-  rows: ParsedStatementRow[];
-}
-
-// ─── AI Parser ────────────────────────────────────────────────────────────────
-
-export async function parseStatementWithAI(
-  textContent: string,
-  fileType: string,
-  carrierHint?: string,
-  imageBuffer?: Buffer
-): Promise<ParsedStatement> {
-  const systemPrompt = `You are an expert insurance commission statement parser.
-Your job is to extract structured data from insurance carrier commission statements.
-These statements come in many different formats — PDFs, Excel exports, CSV files, or images.
-
-You must extract:
-1. The carrier/insurance company name
-2. The statement period (month and year)
-3. Every row of commission data
-
-For each row, extract:
-- Policy number (the unique ID for the insurance policy)
-- Insured name (the policyholder's name)
-- Product type (the type of insurance, e.g. "HMO", "PPO", "Term Life", "Medicare Advantage Plan C")
-- Premium amount (the insurance premium, in dollars)
-- Commission amount (the commission paid to the agent/agency, in dollars)
-- Payment type: classify as one of: NEW_BUSINESS (new policy), RENEWAL (existing policy renewed), BONUS (bonus/incentive), OVERRIDE (override commission), CHARGEBACK (reversal/clawback), ADJUSTMENT (other adjustment)
-- Effective date (the date the policy took effect, if present)
-
-Assign a confidence score 0.0–1.0 for each row:
-- 1.0: all fields clearly present and unambiguous
-- 0.7–0.9: most fields present, minor uncertainty
-- 0.4–0.6: significant uncertainty or missing fields
-- below 0.4: very uncertain, needs manual review
-
-Return ONLY valid JSON matching the schema. No explanation, no markdown, no code blocks.`;
-
-  const isImage = ['.jpg', '.jpeg', '.png'].includes(fileType.toLowerCase());
-
-  if (isImage && imageBuffer) {
-    const userPrompt = `Parse this insurance commission statement from the uploaded image.
-${carrierHint ? `Hint: this statement is from carrier "${carrierHint}"` : ''}
-
-Return JSON in exactly this format:
-{
-  "carrierName": string | null,
-  "statementPeriod": "YYYY-MM" | null,
-  "totalAmount": number | null,
-  "rows": [
-    {
-      "rowIndex": 0,
-      "policyNumber": string | null,
-      "insuredName": string | null,
-      "productType": string | null,
-      "premium": number | null,
-      "commissionAmount": number | null,
-      "paymentType": "NEW_BUSINESS"|"RENEWAL"|"BONUS"|"OVERRIDE"|"CHARGEBACK"|"ADJUSTMENT"|null,
-      "effectiveDate": "YYYY-MM-DD" | null,
-      "confidenceScore": number
-    }
-  ]
-}`;
-    const mimeType = fileType.toLowerCase() === '.png' ? 'image/png' : 'image/jpeg';
-    const base64Image = imageBuffer.toString('base64');
-    const imageUrl = `data:${mimeType};base64,${base64Image}`;
-
-    const messages: any[] = [
-      { role: 'system', content: systemPrompt },
-      {
-        role: 'user',
-        content: [
-          { type: 'text', text: userPrompt },
-          {
-            type: 'image_url',
-            image_url: {
-              url: imageUrl,
-            },
-          },
-        ],
-      },
-    ];
-
-    const response = await openai.chat.completions.create({
-      model: 'gpt-4o',
-      messages,
-      temperature: 0.1,
-      response_format: { type: 'json_object' },
-      max_tokens: 4000,
-    });
-
-    const content = response.choices[0].message.content;
-    if (!content) throw new Error('No response from AI parser');
-    return JSON.parse(content) as ParsedStatement;
-  } else {
-    // ─── Text Chunking Strategy ───────────────────────────────────────────
-    const CHUNK_SIZE = 12000;
-    let chunks: string[] = [];
-
-    for (let i = 0; i < textContent.length; i += CHUNK_SIZE) {
-      chunks.push(textContent.slice(i, i + CHUNK_SIZE));
-    }
-
-    const allRows: ParsedStatementRow[] = [];
-    let carrierName: string | null = null;
-    let statementPeriod: string | null = null;
-    let totalAmount = 0;
-
-    for (let i = 0; i < chunks.length; i++) {
-      const chunk = chunks[i];
-      const userPrompt = `Parse this insurance commission statement (Part ${i + 1} of ${chunks.length}).
-${carrierHint ? `Hint: this statement is from carrier "${carrierHint}"` : ''}
-
-Statement content:
----
-${chunk}
----
-
-Return JSON in exactly this format:
-{
-  "carrierName": string | null,
-  "statementPeriod": "YYYY-MM" | null,
-  "totalAmount": number | null,
-  "rows": [
-    {
-      "rowIndex": 0,
-      "policyNumber": string | null,
-      "insuredName": string | null,
-      "productType": string | null,
-      "premium": number | null,
-      "commissionAmount": number | null,
-      "paymentType": "NEW_BUSINESS"|"RENEWAL"|"BONUS"|"OVERRIDE"|"CHARGEBACK"|"ADJUSTMENT"|null,
-      "effectiveDate": "YYYY-MM-DD" | null,
-      "confidenceScore": number
-    }
-  ]
-}`;
-
-      const messages: any[] = [
-        { role: 'system', content: systemPrompt },
-        { role: 'user', content: userPrompt },
-      ];
-
-      try {
-        const response = await openai.chat.completions.create({
-          model: 'gpt-4o',
-          messages,
-          temperature: 0.1,
-          response_format: { type: 'json_object' },
-          max_tokens: 4000,
-        });
-
-        const content = response.choices[0].message.content;
-        if (!content) continue;
-
-        const parsedChunk = JSON.parse(content) as ParsedStatement;
-
-        if (parsedChunk.carrierName && !carrierName) carrierName = parsedChunk.carrierName;
-        if (parsedChunk.statementPeriod && !statementPeriod) statementPeriod = parsedChunk.statementPeriod;
-        if (parsedChunk.totalAmount) totalAmount += parsedChunk.totalAmount;
-
-        if (parsedChunk.rows && parsedChunk.rows.length > 0) {
-          allRows.push(...parsedChunk.rows);
-        }
-      } catch (err) {
-        console.error(`[AI Parser] Error parsing chunk ${i + 1}/${chunks.length}:`, err);
-      }
-    }
-
-    // Re-index rows sequentially across chunks
-    allRows.forEach((row, index) => {
-      row.rowIndex = index;
-    });
-
-    return {
-      carrierName,
-      statementPeriod,
-      totalAmount: totalAmount > 0 ? totalAmount : null,
-      rows: allRows,
-    };
-  }
-}
-</file>
-
 <file path="backend/src/lib/reconciliation/splits.ts">
 import prisma from '../prisma';
 
@@ -18863,6 +18669,7 @@ import { Router, Request, Response } from 'express';
 import { requireAuth } from '../middleware/auth';
 import prisma from '../lib/prisma';
 import { getAgencyContext } from '../utils/get-agency';
+import { calculatePolicyYear } from '../lib/policyYear';
 
 const router = Router();
 
@@ -18970,8 +18777,9 @@ router.get('/', requireAuth, async (req: Request, res: Response): Promise<void> 
       for (const policy of activePolicies) {
         const monthlyPremium = Number(policy.annualPremium) / 12;
 
-        // Use explicit policy year
-        const policyYear = policy.policyYear || 1;
+        // Compute policy year from effectiveDate rather than relying on the
+        // DB column, which is only updated by a daily cron job and may be stale.
+        const policyYear = calculatePolicyYear(policy.effectiveDate);
 
         // Try exact match first, then generic
         const exactKey = `${policy.carrierId}:${policy.productType.toLowerCase()}:${policyYear}`;
@@ -21861,9 +21669,224 @@ enum MissingStatus {
 }
 </file>
 
+<file path="backend/src/lib/openai/parser.ts">
+import OpenAI from 'openai';
+import { env } from '../../env';
+
+const openai = new OpenAI({ apiKey: env.OPENAI_API_KEY });
+
+// ─── Types ────────────────────────────────────────────────────────────────────
+
+export interface ParsedStatementRow {
+  rowIndex: number;
+  policyNumber: string | null;
+  insuredName: string | null;
+  productType: string | null;
+  premium: number | null;
+  commissionAmount: number | null;
+  paymentType:
+  | 'NEW_BUSINESS'
+  | 'RENEWAL'
+  | 'BONUS'
+  | 'OVERRIDE'
+  | 'CHARGEBACK'
+  | 'ADJUSTMENT'
+  | null;
+  effectiveDate: string | null; // YYYY-MM-DD
+  confidenceScore: number; // 0.0 – 1.0
+}
+
+export interface ParsedStatement {
+  carrierName: string | null;
+  statementPeriod: string | null; // YYYY-MM
+  totalAmount: number | null;
+  rows: ParsedStatementRow[];
+}
+
+// ─── AI Parser ────────────────────────────────────────────────────────────────
+
+export async function parseStatementWithAI(
+  textContent: string,
+  fileType: string,
+  carrierHint?: string,
+  imageBuffer?: Buffer
+): Promise<ParsedStatement> {
+  const systemPrompt = `You are an expert insurance commission statement parser.
+Your job is to extract structured data from insurance carrier commission statements.
+These statements come in many different formats — PDFs, Excel exports, CSV files, or images.
+
+You must extract:
+1. The carrier/insurance company name
+2. The statement period (month and year)
+3. Every row of commission data
+
+For each row, extract:
+- Policy number (the unique ID for the insurance policy)
+- Insured name (the policyholder's name)
+- Product type (the type of insurance, e.g. "HMO", "PPO", "Term Life", "Medicare Advantage Plan C")
+- Premium amount (the insurance premium, in dollars)
+- Commission amount (the commission paid to the agent/agency, in dollars)
+- Payment type: classify as one of: NEW_BUSINESS (new policy), RENEWAL (existing policy renewed), BONUS (bonus/incentive), OVERRIDE (override commission), CHARGEBACK (reversal/clawback), ADJUSTMENT (other adjustment)
+- Effective date (the date the policy took effect, if present)
+
+Assign a confidence score 0.0–1.0 for each row:
+- 1.0: all fields clearly present and unambiguous
+- 0.7–0.9: most fields present, minor uncertainty
+- 0.4–0.6: significant uncertainty or missing fields
+- below 0.4: very uncertain, needs manual review
+
+Return ONLY valid JSON matching the schema. No explanation, no markdown, no code blocks.`;
+
+  const isImage = ['.jpg', '.jpeg', '.png'].includes(fileType.toLowerCase());
+
+  if (isImage && imageBuffer) {
+    const userPrompt = `Parse this insurance commission statement from the uploaded image.
+${carrierHint ? `Hint: this statement is from carrier "${carrierHint}"` : ''}
+
+Return JSON in exactly this format:
+{
+  "carrierName": string | null,
+  "statementPeriod": "YYYY-MM" | null,
+  "totalAmount": number | null,
+  "rows": [
+    {
+      "rowIndex": 0,
+      "policyNumber": string | null,
+      "insuredName": string | null,
+      "productType": string | null,
+      "premium": number | null,
+      "commissionAmount": number | null,
+      "paymentType": "NEW_BUSINESS"|"RENEWAL"|"BONUS"|"OVERRIDE"|"CHARGEBACK"|"ADJUSTMENT"|null,
+      "effectiveDate": "YYYY-MM-DD" | null,
+      "confidenceScore": number
+    }
+  ]
+}`;
+    const mimeType = fileType.toLowerCase() === '.png' ? 'image/png' : 'image/jpeg';
+    const base64Image = imageBuffer.toString('base64');
+    const imageUrl = `data:${mimeType};base64,${base64Image}`;
+
+    const messages: any[] = [
+      { role: 'system', content: systemPrompt },
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: userPrompt },
+          {
+            type: 'image_url',
+            image_url: {
+              url: imageUrl,
+            },
+          },
+        ],
+      },
+    ];
+
+    const response = await openai.chat.completions.create({
+      model: 'gpt-4o',
+      messages,
+      temperature: 0.1,
+      response_format: { type: 'json_object' },
+      max_tokens: 8000,
+    });
+
+    const content = response.choices[0].message.content;
+    if (!content) throw new Error('No response from AI parser');
+    return JSON.parse(content) as ParsedStatement;
+  } else {
+    // ─── Text Chunking Strategy ───────────────────────────────────────────
+    const CHUNK_SIZE = 12000;
+    let chunks: string[] = [];
+
+    for (let i = 0; i < textContent.length; i += CHUNK_SIZE) {
+      chunks.push(textContent.slice(i, i + CHUNK_SIZE));
+    }
+
+    const allRows: ParsedStatementRow[] = [];
+    let carrierName: string | null = null;
+    let statementPeriod: string | null = null;
+    let totalAmount = 0;
+
+    for (let i = 0; i < chunks.length; i++) {
+      const chunk = chunks[i];
+      const userPrompt = `Parse this insurance commission statement (Part ${i + 1} of ${chunks.length}).
+${carrierHint ? `Hint: this statement is from carrier "${carrierHint}"` : ''}
+
+Statement content:
+---
+${chunk}
+---
+
+Return JSON in exactly this format:
+{
+  "carrierName": string | null,
+  "statementPeriod": "YYYY-MM" | null,
+  "totalAmount": number | null,
+  "rows": [
+    {
+      "rowIndex": 0,
+      "policyNumber": string | null,
+      "insuredName": string | null,
+      "productType": string | null,
+      "premium": number | null,
+      "commissionAmount": number | null,
+      "paymentType": "NEW_BUSINESS"|"RENEWAL"|"BONUS"|"OVERRIDE"|"CHARGEBACK"|"ADJUSTMENT"|null,
+      "effectiveDate": "YYYY-MM-DD" | null,
+      "confidenceScore": number
+    }
+  ]
+}`;
+
+      const messages: any[] = [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userPrompt },
+      ];
+
+      try {
+        const response = await openai.chat.completions.create({
+          model: 'gpt-4o',
+          messages,
+          temperature: 0.1,
+          response_format: { type: 'json_object' },
+          max_tokens: 8000,
+        });
+
+        const content = response.choices[0].message.content;
+        if (!content) continue;
+
+        const parsedChunk = JSON.parse(content) as ParsedStatement;
+
+        if (parsedChunk.carrierName && !carrierName) carrierName = parsedChunk.carrierName;
+        if (parsedChunk.statementPeriod && !statementPeriod) statementPeriod = parsedChunk.statementPeriod;
+        if (parsedChunk.totalAmount) totalAmount += parsedChunk.totalAmount;
+
+        if (parsedChunk.rows && parsedChunk.rows.length > 0) {
+          allRows.push(...parsedChunk.rows);
+        }
+      } catch (err) {
+        console.error(`[AI Parser] Error parsing chunk ${i + 1}/${chunks.length}:`, err);
+      }
+    }
+
+    // Re-index rows sequentially across chunks
+    allRows.forEach((row, index) => {
+      row.rowIndex = index;
+    });
+
+    return {
+      carrierName,
+      statementPeriod,
+      totalAmount: totalAmount > 0 ? totalAmount : null,
+      rows: allRows,
+    };
+  }
+}
+</file>
+
 <file path="backend/src/lib/reconciliation/engine.ts">
 import prisma from '../prisma';
 import { sendMissingPaymentDetected } from '../email';
+import { calculatePolicyYear } from '../policyYear';
 
 /**
  * Run reconciliation for a given carrier + statement period.
@@ -22026,7 +22049,9 @@ function calculateExpectedCommission(policy: any): number | null {
   const schedules = policy.carrier.schedules as any[];
   if (!schedules.length) return null;
 
-  const policyYear = policy.policyYear || 1;
+  // Compute policy year from effectiveDate rather than relying on the DB
+  // column, which is only updated by a daily cron job and may be stale.
+  const policyYear = calculatePolicyYear(policy.effectiveDate);
 
   // Find schedule: exact product type match first, then any match for policyYear
   let schedule = schedules.find(
@@ -23658,16 +23683,19 @@ async function processStatementAsync(
       data: { parseStatus: 'PROCESSING' },
     });
 
-    // Extract text based on file type
-    let textContent: string;
-    if (fileExt === '.pdf') {
+    // Extract text based on file type.
+    // For image files (.jpg/.jpeg/.png), text extraction is skipped — the raw
+    // buffer is forwarded to parseStatementWithAI which uses GPT-4o Vision.
+    const isImageFile = ['.jpg', '.jpeg', '.png'].includes(fileExt.toLowerCase());
+    let textContent = '';
+    if (isImageFile) {
+      console.log(`[processStatementAsync] Image file detected (${fileExt}), will use GPT-4o Vision`);
+    } else if (fileExt === '.pdf') {
       textContent = await extractTextFromPDF(buffer);
     } else if (['.xlsx', '.xls'].includes(fileExt)) {
       textContent = extractTextFromExcel(buffer);
     } else if (fileExt === '.csv') {
       textContent = extractTextFromCSV(buffer);
-    } else {
-      textContent = 'Image file — parsing via Vision';
     }
 
     // Get carrier name hint if carrierId provided
@@ -23682,7 +23710,7 @@ async function processStatementAsync(
       textContent,
       fileExt,
       carrierHint,
-      ['.jpg', '.jpeg', '.png'].includes(fileExt.toLowerCase()) ? buffer : undefined
+      isImageFile ? buffer : undefined
     );
 
     // Create StatementRow records
@@ -23715,8 +23743,8 @@ async function processStatementAsync(
     const normalize = (p: string) => p.replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
     const normalizedPolicyMap = new Map(policies.map((p) => [normalize(p.policyNumber), p.id]));
 
-    // Build match updates keyed by rowIndex so we can look up the DB id
-    const matchUpdates: Array<Promise<unknown>> = [];
+    // Build match pairs: rowIndex → policyId
+    const matchPairs: Array<{ rowIndex: number; policyId: string }> = [];
     for (const parsedRow of parsed.rows) {
       if (parsedRow.policyNumber) {
         // Try exact first, then normalized
@@ -23724,21 +23752,31 @@ async function processStatementAsync(
         if (!matchId) {
           matchId = normalizedPolicyMap.get(normalize(parsedRow.policyNumber));
         }
-        
         if (matchId) {
-          matchUpdates.push(
-            prisma.statementRow.updateMany({
-              where: { statementId, rowIndex: parsedRow.rowIndex },
-              data: { matchedPolicyId: matchId },
-            })
-          );
+          matchPairs.push({ rowIndex: parsedRow.rowIndex, policyId: matchId });
         }
       }
     }
 
-    // Fan out all match updates in parallel (each is a single indexed query)
-    if (matchUpdates.length > 0) {
-      await Promise.all(matchUpdates);
+    // Bulk-update all matched rows in ONE query using Postgres UPDATE ... FROM (VALUES ...)
+    if (matchPairs.length > 0) {
+      const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+      if (!uuidRegex.test(statementId)) throw new Error(`Invalid statementId: ${statementId}`);
+      for (const { policyId } of matchPairs) {
+        if (!uuidRegex.test(policyId)) throw new Error(`Invalid policyId: ${policyId}`);
+      }
+
+      const valuesClauses = matchPairs
+        .map(({ rowIndex, policyId }) => `(${Number(rowIndex)}, '${policyId}')`)
+        .join(', ');
+
+      await prisma.$executeRawUnsafe(`
+        UPDATE "StatementRow" AS sr
+        SET "matchedPolicyId" = v.policy_id::text
+        FROM (VALUES ${valuesClauses}) AS v(row_index, policy_id)
+        WHERE sr."statementId" = '${statementId}'
+          AND sr."rowIndex" = v.row_index
+      `);
     }
 
     // Update statement with results

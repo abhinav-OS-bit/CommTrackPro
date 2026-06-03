@@ -134,16 +134,19 @@ async function processStatementAsync(
       data: { parseStatus: 'PROCESSING' },
     });
 
-    // Extract text based on file type
-    let textContent: string;
-    if (fileExt === '.pdf') {
+    // Extract text based on file type.
+    // For image files (.jpg/.jpeg/.png), text extraction is skipped — the raw
+    // buffer is forwarded to parseStatementWithAI which uses GPT-4o Vision.
+    const isImageFile = ['.jpg', '.jpeg', '.png'].includes(fileExt.toLowerCase());
+    let textContent = '';
+    if (isImageFile) {
+      console.log(`[processStatementAsync] Image file detected (${fileExt}), will use GPT-4o Vision`);
+    } else if (fileExt === '.pdf') {
       textContent = await extractTextFromPDF(buffer);
     } else if (['.xlsx', '.xls'].includes(fileExt)) {
       textContent = extractTextFromExcel(buffer);
     } else if (fileExt === '.csv') {
       textContent = extractTextFromCSV(buffer);
-    } else {
-      textContent = 'Image file — parsing via Vision';
     }
 
     // Get carrier name hint if carrierId provided
@@ -158,7 +161,7 @@ async function processStatementAsync(
       textContent,
       fileExt,
       carrierHint,
-      ['.jpg', '.jpeg', '.png'].includes(fileExt.toLowerCase()) ? buffer : undefined
+      isImageFile ? buffer : undefined
     );
 
     // Create StatementRow records
@@ -191,8 +194,8 @@ async function processStatementAsync(
     const normalize = (p: string) => p.replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
     const normalizedPolicyMap = new Map(policies.map((p) => [normalize(p.policyNumber), p.id]));
 
-    // Build match updates keyed by rowIndex so we can look up the DB id
-    const matchUpdates: Array<Promise<unknown>> = [];
+    // Build match pairs: rowIndex → policyId
+    const matchPairs: Array<{ rowIndex: number; policyId: string }> = [];
     for (const parsedRow of parsed.rows) {
       if (parsedRow.policyNumber) {
         // Try exact first, then normalized
@@ -200,21 +203,31 @@ async function processStatementAsync(
         if (!matchId) {
           matchId = normalizedPolicyMap.get(normalize(parsedRow.policyNumber));
         }
-        
         if (matchId) {
-          matchUpdates.push(
-            prisma.statementRow.updateMany({
-              where: { statementId, rowIndex: parsedRow.rowIndex },
-              data: { matchedPolicyId: matchId },
-            })
-          );
+          matchPairs.push({ rowIndex: parsedRow.rowIndex, policyId: matchId });
         }
       }
     }
 
-    // Fan out all match updates in parallel (each is a single indexed query)
-    if (matchUpdates.length > 0) {
-      await Promise.all(matchUpdates);
+    // Bulk-update all matched rows in ONE query using Postgres UPDATE ... FROM (VALUES ...)
+    if (matchPairs.length > 0) {
+      const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+      if (!uuidRegex.test(statementId)) throw new Error(`Invalid statementId: ${statementId}`);
+      for (const { policyId } of matchPairs) {
+        if (!uuidRegex.test(policyId)) throw new Error(`Invalid policyId: ${policyId}`);
+      }
+
+      const valuesClauses = matchPairs
+        .map(({ rowIndex, policyId }) => `(${Number(rowIndex)}, '${policyId}')`)
+        .join(', ');
+
+      await prisma.$executeRawUnsafe(`
+        UPDATE "StatementRow" AS sr
+        SET "matchedPolicyId" = v.policy_id::text
+        FROM (VALUES ${valuesClauses}) AS v(row_index, policy_id)
+        WHERE sr."statementId" = '${statementId}'
+          AND sr."rowIndex" = v.row_index
+      `);
     }
 
     // Update statement with results
