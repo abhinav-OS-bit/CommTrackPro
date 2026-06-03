@@ -24,7 +24,7 @@ declare global {
 import { env } from '../env';
 
 const SUPABASE_URL = env.SUPABASE_URL;
-const SUPABASE_ANON_KEY = env.SUPABASE_ANON_KEY || env.SUPABASE_SERVICE_ROLE_KEY;
+const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY || env.SUPABASE_SERVICE_ROLE_KEY;
 if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
   console.error('❌ SUPABASE_URL or SUPABASE_ANON_KEY is not set.');
 }
