@@ -1,7 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
-import { AnyZodObject, ZodError } from 'zod';
+import { ZodObject, ZodError } from 'zod';
 
-export function validateRequest(schema: AnyZodObject) {
+export function validateRequest(schema: ZodObject<any, any>) {
   return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       // Allow modifying request object properties (body, query, params) after parsing
@@ -13,15 +13,15 @@ export function validateRequest(schema: AnyZodObject) {
       });
       
       req.body = parsed.body;
-      req.query = parsed.query;
-      req.params = parsed.params;
+      req.query = parsed.query as any;
+      req.params = parsed.params as any;
       
       next();
     } catch (error) {
       if (error instanceof ZodError) {
         res.status(400).json({
           error: 'Validation failed',
-          issues: error.errors.map(err => ({
+          issues: error.issues.map((err: any) => ({
             path: err.path.join('.'),
             message: err.message,
           })),
