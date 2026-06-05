@@ -1,0 +1,25 @@
+{
+  "name": "e2e",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "devDependencies": {
+    "@playwright/test": "^1.60.0",
+    "@supabase/supabase-js": "^2.107.0",
+    "@types/node": "^25.9.1",
+    "@types/pdf-parse": "^1.1.5",
+    "dotenv": "^17.4.2",
+    "pdf-parse": "^2.4.5",
+    "typescript": "^6.0.3"
+  },
+  "dependencies": {
+    "tesseract.js": "^7.0.0"
+  }
+}

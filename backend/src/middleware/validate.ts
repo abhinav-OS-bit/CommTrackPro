@@ -12,9 +12,9 @@ export function validateRequest(schema: ZodObject<any, any>) {
         params: req.params,
       });
       
-      req.body = parsed.body;
-      req.query = parsed.query as any;
-      req.params = parsed.params as any;
+      req.body = parsed.body ?? req.body;
+      req.query = (parsed.query ?? req.query) as any;
+      req.params = (parsed.params ?? req.params) as any;
       
       next();
     } catch (error) {

@@ -3,6 +3,7 @@ import { requireAuth } from '../middleware/auth';
 import prisma from '../lib/prisma';
 import { z } from 'zod';
 import { validateRequest } from '../middleware/validate';
+import { sendWelcomeEmail } from '../lib/email';
 
 const router = Router();
 
@@ -26,7 +27,7 @@ router.get('/me', requireAuth, async (req: Request, res: Response): Promise<void
       return;
     }
 
-    const dbUser = await prisma.user.findUnique({
+    let dbUser = await prisma.user.findUnique({
       where: { authId: req.user.id },
       select: {
         name: true,
@@ -45,8 +46,50 @@ router.get('/me', requireAuth, async (req: Request, res: Response): Promise<void
     });
 
     if (!dbUser) {
-      res.status(404).json({ error: 'User not found' });
-      return;
+      console.error("[auth/me] No dbUser. Metadata:", req.user.user_metadata);
+      // Even if metadata is missing, we must create the user to avoid being trapped in a 404 loop
+      // which redirects to /onboarding continuously if metadata wasn't passed by the OAuth provider.
+      const agencyName = req.user.user_metadata?.agencyName || 'My Agency';
+      const userName = req.user.user_metadata?.userName || req.user.email?.split('@')[0] || 'Admin User';
+      
+      const trialEndsAt = new Date();
+      trialEndsAt.setDate(trialEndsAt.getDate() + 14);
+
+      const agency = await prisma.agency.create({
+        data: {
+          name: agencyName,
+          planTier: 'TRIAL',
+          trialEndsAt,
+          isActive: true,
+        },
+      });
+
+      const newUser = await prisma.user.create({
+        data: {
+          authId: req.user.id,
+          agencyId: agency.id,
+          email: req.user.email!,
+          name: userName,
+          role: 'ADMIN',
+        },
+      });
+        
+        dbUser = {
+          name: newUser.name,
+          email: newUser.email,
+          agencyId: newUser.agencyId,
+          role: newUser.role,
+          notificationPrefs: newUser.notificationPrefs,
+          agency: {
+            onboardingCompleted: false,
+            planTier: agency.planTier,
+            trialEndsAt: agency.trialEndsAt,
+          },
+        } as any;
+        
+        // Don't await email so it doesn't block the request
+        sendWelcomeEmail(newUser.email, newUser.name).catch(console.error);
+      
     }
 
     // Fan out badge counts in a single efficient SQL query

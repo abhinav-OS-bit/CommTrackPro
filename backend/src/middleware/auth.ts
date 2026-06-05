@@ -9,6 +9,7 @@ declare global {
       user: {
         id: string;
         email: string | undefined;
+        user_metadata?: Record<string, any>;
       };
       /** Set by requireAuth — avoids redundant DB lookups downstream */
       dbUser?: {
@@ -83,7 +84,7 @@ export async function requireAuth(
 
   try {
     if (redis) {
-      const cached = await redis.get(`token:${token}`);
+      const cached = await redis.get(`token_v2:${token}`);
       if (cached) {
         payload = cached;
       }
@@ -104,11 +105,12 @@ export async function requireAuth(
       payload = {
         sub: data.user.id,
         email: data.user.email,
+        user_metadata: data.user.user_metadata,
       };
 
       // Cache the verified payload so we don't re-verify on every request
       if (redis) {
-        redis.set(`token:${token}`, payload, { ex: TOKEN_CACHE_TTL_SEC }).catch(err => {
+        redis.set(`token_v2:${token}`, payload, { ex: TOKEN_CACHE_TTL_SEC }).catch(err => {
           console.error('[requireAuth] Redis set token error:', err);
         });
       }
@@ -118,6 +120,7 @@ export async function requireAuth(
   req.user = {
     id: payload.sub,
     email: payload.email,
+    user_metadata: payload.user_metadata,
   };
 
   // 2. Pre-fetch and cache DB user (agencyId, role, planTier) to avoid

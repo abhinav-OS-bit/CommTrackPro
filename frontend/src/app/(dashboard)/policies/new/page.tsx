@@ -132,10 +132,11 @@ export default function NewPolicyPage() {
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="space-y-2">
-              <Label>
+              <Label htmlFor="policyNumber">
                 Policy Number <span className="text-red-500">*</span>
               </Label>
               <Input
+                id="policyNumber"
                 placeholder="e.g. POL-2024-001"
                 value={form.policyNumber}
                 onChange={(e) => updateField('policyNumber', e.target.value)}
@@ -143,10 +144,11 @@ export default function NewPolicyPage() {
               {errors.policyNumber && <p className="text-sm text-red-500">{errors.policyNumber}</p>}
             </div>
             <div className="space-y-2">
-              <Label>
+              <Label htmlFor="insuredName">
                 Insured Name <span className="text-red-500">*</span>
               </Label>
               <Input
+                id="insuredName"
                 placeholder="Full name"
                 value={form.insuredName}
                 onChange={(e) => updateField('insuredName', e.target.value)}
@@ -157,18 +159,20 @@ export default function NewPolicyPage() {
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="space-y-2">
-              <Label>Insured Date of Birth</Label>
+              <Label htmlFor="insuredDob">Insured Date of Birth</Label>
               <Input
+                id="insuredDob"
                 type="date"
                 value={form.insuredDob}
                 onChange={(e) => updateField('insuredDob', e.target.value)}
               />
             </div>
             <div className="space-y-2">
-              <Label>
+              <Label htmlFor="productType">
                 Product Type <span className="text-red-500">*</span>
               </Label>
               <Input
+                id="productType"
                 placeholder="e.g. HMO, PPO, Term Life"
                 value={form.productType}
                 onChange={(e) => updateField('productType', e.target.value)}
@@ -179,10 +183,11 @@ export default function NewPolicyPage() {
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="space-y-2">
-              <Label>
+              <Label htmlFor="effectiveDate">
                 Effective Date <span className="text-red-500">*</span>
               </Label>
               <Input
+                id="effectiveDate"
                 type="date"
                 value={form.effectiveDate}
                 onChange={(e) => updateField('effectiveDate', e.target.value)}
@@ -190,8 +195,9 @@ export default function NewPolicyPage() {
               {errors.effectiveDate && <p className="text-sm text-red-500">{errors.effectiveDate}</p>}
             </div>
             <div className="space-y-2">
-              <Label>Renewal Date</Label>
+              <Label htmlFor="renewalDate">Renewal Date</Label>
               <Input
+                id="renewalDate"
                 type="date"
                 value={form.renewalDate}
                 onChange={(e) => updateField('renewalDate', e.target.value)}
@@ -201,7 +207,7 @@ export default function NewPolicyPage() {
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="space-y-2">
-              <Label>
+              <Label htmlFor="annualPremium">
                 Annual Premium <span className="text-red-500">*</span>
               </Label>
               <div className="relative">
@@ -209,6 +215,7 @@ export default function NewPolicyPage() {
                   $
                 </span>
                 <Input
+                  id="annualPremium"
                   type="number"
                   step="0.01"
                   placeholder="0.00"

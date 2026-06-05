@@ -94,6 +94,10 @@ export default function AuthModal() {
       email: data.email,
       password: data.password,
       options: {
+        data: {
+          agencyName: data.agencyName,
+          userName: data.userName,
+        },
         emailRedirectTo: `${window.location.origin}/api/auth/callback`,
       },
     });
