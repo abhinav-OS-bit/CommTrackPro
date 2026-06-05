@@ -92,6 +92,8 @@ router.get('/me', requireAuth, async (req: Request, res: Response): Promise<void
       
     }
 
+    const user = dbUser!;
+
     // Fan out badge counts in a single efficient SQL query
     const now = new Date();
     const in7Days = new Date();
@@ -101,7 +103,7 @@ router.get('/me', requireAuth, async (req: Request, res: Response): Promise<void
       `SELECT 
         (SELECT COUNT(*)::text FROM "MissingPayment" WHERE "agencyId" = $1 AND "status" = 'OPEN') as missing_count,
         (SELECT COUNT(*)::text FROM "Policy" WHERE "agencyId" = $1 AND "status" = 'ACTIVE' AND "renewalDate" >= $2 AND "renewalDate" <= $3) as renewal_count`,
-      dbUser.agencyId,
+      user.agencyId,
       now,
       in7Days
     );
@@ -110,15 +112,15 @@ router.get('/me', requireAuth, async (req: Request, res: Response): Promise<void
     const upcomingRenewals7d = Number(counts[0]?.renewal_count ?? 0);
 
     const responseData = {
-      name: dbUser.name,
-      email: dbUser.email,
-      agencyId: dbUser.agencyId,
-      role: dbUser.role,
+      name: user.name,
+      email: user.email,
+      agencyId: user.agencyId,
+      role: user.role,
       missingCount,
-      notificationPrefs: dbUser.notificationPrefs || { weeklySummary: true, renewalAlerts: true, paymentAlerts: true },
-      onboardingCompleted: dbUser.agency.onboardingCompleted,
-      planTier: dbUser.agency.planTier,
-      trialEndsAt: dbUser.agency.trialEndsAt?.toISOString() ?? null,
+      notificationPrefs: user.notificationPrefs || { weeklySummary: true, renewalAlerts: true, paymentAlerts: true },
+      onboardingCompleted: user.agency.onboardingCompleted,
+      planTier: user.agency.planTier,
+      trialEndsAt: user.agency.trialEndsAt?.toISOString() ?? null,
       upcomingRenewals7d,
     };
 
