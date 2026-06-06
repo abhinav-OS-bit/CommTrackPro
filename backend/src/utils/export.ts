@@ -50,26 +50,31 @@ function mapRow(t: TxForExport) {
   };
 }
 
+export const TRANSACTIONS_CSV_HEADER = HEADERS.map(c => `"${c}"`).join(',');
+
+export function transactionToCSVRow(t: TxForExport): string {
+  const m = mapRow(t);
+  const row = [
+    m.Date,
+    m.Carrier,
+    m['Policy Number'],
+    m['Insured Name'],
+    m['Product Type'],
+    m['Payment Type'],
+    Number(m.Premium).toFixed(2),
+    m['Commission Rate'] !== null ? Number(m['Commission Rate']).toFixed(4) : '',
+    Number(m['Agency Commission']).toFixed(2),
+    m.Producer,
+    Number(m['Producer Amount']).toFixed(2),
+    Number(m['Agency Net']).toFixed(2),
+    m.Notes,
+  ];
+  return row.map((c) => `"${c ?? ''}"`).join(',');
+}
+
 export function transactionsToCSV(transactions: TxForExport[]): string {
-  const rows = transactions.map((t) => {
-    const m = mapRow(t);
-    return [
-      m.Date,
-      m.Carrier,
-      m['Policy Number'],
-      m['Insured Name'],
-      m['Product Type'],
-      m['Payment Type'],
-      Number(m.Premium).toFixed(2),
-      m['Commission Rate'] !== null ? Number(m['Commission Rate']).toFixed(4) : '',
-      Number(m['Agency Commission']).toFixed(2),
-      m.Producer,
-      Number(m['Producer Amount']).toFixed(2),
-      Number(m['Agency Net']).toFixed(2),
-      m.Notes,
-    ];
-  });
-  return [HEADERS, ...rows].map((r) => r.map((c) => `"${c}"`).join(',')).join('\n');
+  const rows = transactions.map(transactionToCSVRow);
+  return [TRANSACTIONS_CSV_HEADER, ...rows].join('\n');
 }
 
 export function transactionsToExcel(transactions: TxForExport[]): Buffer {

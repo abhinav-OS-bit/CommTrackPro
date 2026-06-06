@@ -1,0 +1,9 @@
+Policy Number,Insured Name,Product Type,Premium,Commission,Payment Type
+UHC-2025-1001,James Wilson,Health - Individual,400.00,20.00,RENEWAL
+UHC-2025-1002,Maria Santos,Health - Individual,520.00,26.00,RENEWAL
+UHC-2025-1003,Robert Chen,Medicare Advantage,0.00,23.92,RENEWAL
+UHC-2025-1005,David Thompson,Health - Individual,300.00,15.00,RENEWAL
+UHC-2025-1006,Kevin Nguyen,Health - Individual,350.00,17.50,RENEWAL
+UHC-2025-1007,Sandra Lee,Health - Individual,650.00,32.50,RENEWAL
+UHC-2026-2001,Amanda Foster,Health - Individual,425.00,21.25,NEW_BUSINESS
+UHC-2026-2002,Brian Mitchell,Medicare Advantage,0.00,47.75,NEW_BUSINESS

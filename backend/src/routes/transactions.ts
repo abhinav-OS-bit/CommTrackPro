@@ -143,28 +143,58 @@ router.get('/export', requireAuth, async (req: Request, res: Response): Promise<
       ];
     }
 
-    const transactions = await prisma.commissionTransaction.findMany({
-      where,
-      include: {
-        carrier: { select: { id: true, name: true } },
-        producer: { select: { id: true, name: true } },
-      },
-      orderBy: { transactionDate: 'desc' },
-      take: 10000, // safety cap increased
-    });
-
     const dateStr = new Date().toISOString().split('T')[0];
 
     if (format === 'excel') {
+      const transactions = await prisma.commissionTransaction.findMany({
+        where,
+        include: {
+          carrier: { select: { id: true, name: true } },
+          producer: { select: { id: true, name: true } },
+        },
+        orderBy: { transactionDate: 'desc' },
+        take: 10000, // keep safety cap for excel since it buffers in memory
+      });
       const buffer = transactionsToExcel(transactions as any);
       res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
       res.setHeader('Content-Disposition', `attachment; filename="commissions-${dateStr}.xlsx"`);
       res.send(buffer);
     } else {
-      const csv = transactionsToCSV(transactions as any);
       res.setHeader('Content-Type', 'text/csv');
       res.setHeader('Content-Disposition', `attachment; filename="commissions-${dateStr}.csv"`);
-      res.send(csv);
+      
+      const { TRANSACTIONS_CSV_HEADER, transactionToCSVRow } = require('../utils/export');
+      res.write(TRANSACTIONS_CSV_HEADER + '\n');
+      
+      const batchSize = 1000;
+      let skip = 0;
+      let hasMore = true;
+
+      while (hasMore) {
+        const batch = await prisma.commissionTransaction.findMany({
+          where,
+          include: {
+            carrier: { select: { id: true, name: true } },
+            producer: { select: { id: true, name: true } },
+          },
+          orderBy: { transactionDate: 'desc' },
+          skip,
+          take: batchSize,
+        });
+
+        if (batch.length === 0) {
+          hasMore = false;
+          break;
+        }
+
+        const csvLines = batch.map((t: any) => transactionToCSVRow(t));
+        res.write(csvLines.join('\n') + '\n');
+
+        skip += batchSize;
+        // Optionally cap at 1 million to prevent infinite loops, though count is finite
+        if (skip >= 1000000) break;
+      }
+      res.end();
     }
   } catch (err) {
     console.error('[GET /api/transactions/export]', err);

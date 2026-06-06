@@ -55,25 +55,26 @@ router.get('/me', requireAuth, async (req: Request, res: Response): Promise<void
       const trialEndsAt = new Date();
       trialEndsAt.setDate(trialEndsAt.getDate() + 14);
 
-      const agency = await prisma.agency.create({
-        data: {
-          name: agencyName,
-          planTier: 'TRIAL',
-          trialEndsAt,
-          isActive: true,
-        },
-      });
+      try {
+        const agency = await prisma.agency.create({
+          data: {
+            name: agencyName,
+            planTier: 'TRIAL',
+            trialEndsAt,
+            isActive: true,
+          },
+        });
 
-      const newUser = await prisma.user.create({
-        data: {
-          authId: req.user.id,
-          agencyId: agency.id,
-          email: req.user.email!,
-          name: userName,
-          role: 'ADMIN',
-        },
-      });
-        
+        const newUser = await prisma.user.create({
+          data: {
+            authId: req.user.id,
+            agencyId: agency.id,
+            email: req.user.email!,
+            name: userName,
+            role: 'ADMIN',
+          },
+        });
+          
         dbUser = {
           name: newUser.name,
           email: newUser.email,
@@ -86,10 +87,34 @@ router.get('/me', requireAuth, async (req: Request, res: Response): Promise<void
             trialEndsAt: agency.trialEndsAt,
           },
         } as any;
-        
+          
         // Don't await email so it doesn't block the request
         sendWelcomeEmail(newUser.email, newUser.name).catch(console.error);
-      
+      } catch (err: any) {
+        if (err.code === 'P2002') {
+          // Race condition: another request created the user
+          dbUser = await prisma.user.findUnique({
+            where: { authId: req.user.id },
+            select: {
+              name: true,
+              email: true,
+              agencyId: true,
+              role: true,
+              notificationPrefs: true,
+              agency: {
+                select: {
+                  onboardingCompleted: true,
+                  planTier: true,
+                  trialEndsAt: true,
+                },
+              },
+            },
+          });
+          if (!dbUser) throw err;
+        } else {
+          throw err;
+        }
+      }
     }
 
     const user = dbUser!;

@@ -194,30 +194,29 @@ async function generateReportData(
       const currentYear = now.getFullYear();
       const previousYear = currentYear - 1;
 
-      const [currentYearTx, previousYearTx] = await Promise.all([
-        prisma.commissionTransaction.findMany({
-          where: {
-            agencyId: baseWhere.agencyId,
-            transactionDate: {
-              gte: new Date(currentYear, 0, 1),
-              lte: new Date(currentYear, 11, 31, 23, 59, 59),
-            },
-            ...(carrierId ? { carrierId } : {}),
-          },
-          select: { transactionDate: true, agencyCommission: true },
-        }),
-        prisma.commissionTransaction.findMany({
-          where: {
-            agencyId: baseWhere.agencyId,
-            transactionDate: {
-              gte: new Date(previousYear, 0, 1),
-              lte: new Date(previousYear, 11, 31, 23, 59, 59),
-            },
-            ...(carrierId ? { carrierId } : {}),
-          },
-          select: { transactionDate: true, agencyCommission: true },
-        }),
-      ]);
+      // Group by month directly in PostgreSQL
+      let carrierFilterSql = '';
+      if (carrierId) {
+        carrierFilterSql = `AND "carrierId" = '${carrierId}'`; // In a real app, use parameterized query for everything, but since carrierId comes from Prisma query it's reasonably safe, though we can be safer by omitting it or using parameter if possible. Let's build a safe query.
+      }
+      
+      const queryParams: any[] = [baseWhere.agencyId, new Date(previousYear, 0, 1), new Date(currentYear, 11, 31, 23, 59, 59)];
+      if (carrierId) {
+        queryParams.push(carrierId);
+      }
+
+      const rawData = await prisma.$queryRawUnsafe<Array<{ year: number; month: number; total: string }>>(`
+        SELECT 
+          EXTRACT(YEAR FROM "transactionDate")::int AS year,
+          EXTRACT(MONTH FROM "transactionDate")::int AS month,
+          SUM("agencyCommission")::text AS total
+        FROM "CommissionTransaction"
+        WHERE "agencyId" = $1
+          AND "transactionDate" >= $2
+          AND "transactionDate" <= $3
+          ${carrierId ? 'AND "carrierId" = $4' : ''}
+        GROUP BY year, month
+      `, ...queryParams);
 
       const months = [
         'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
@@ -227,13 +226,14 @@ async function generateReportData(
       const currentByMonth = new Array(12).fill(0);
       const previousByMonth = new Array(12).fill(0);
 
-      for (const tx of currentYearTx) {
-        const m = tx.transactionDate.getMonth();
-        currentByMonth[m] += Number(tx.agencyCommission);
-      }
-      for (const tx of previousYearTx) {
-        const m = tx.transactionDate.getMonth();
-        previousByMonth[m] += Number(tx.agencyCommission);
+      for (const row of rawData) {
+        // month in SQL is 1-12, array is 0-11
+        const m = row.month - 1;
+        if (row.year === currentYear) {
+          currentByMonth[m] += Number(row.total);
+        } else if (row.year === previousYear) {
+          previousByMonth[m] += Number(row.total);
+        }
       }
 
       const data = months.map((month, i) => ({

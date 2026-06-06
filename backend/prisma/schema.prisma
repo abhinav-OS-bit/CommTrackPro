@@ -321,6 +321,9 @@ model CommissionTransaction {
   @@index([transactionDate])
   @@index([statementId])
   @@index([agencyId, carrierId, statementPeriod])  // reconciliation: txns per carrier+period
+  @@index([paymentType])
+  @@index([productType])
+  @@index([transactionDate, agencyId])
 }
 
 model MissingPayment {
