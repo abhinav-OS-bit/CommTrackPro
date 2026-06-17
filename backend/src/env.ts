@@ -24,8 +24,10 @@ const envSchema = z.object({
   RESEND_API_KEY: z.string(),
   RESEND_FROM_EMAIL: z.string().email().default('onboarding@resend.dev'),
 
-  // OpenAI
-  OPENAI_API_KEY: z.string(),
+  // AI Provider
+  AI_PROVIDER: z.enum(['openai', 'gemini']).default('gemini'),
+  OPENAI_API_KEY: z.string().optional(),
+  GEMINI_API_KEY: z.string().optional(),
 
   // Upstash Redis (Optional for rate limiting / caching)
   UPSTASH_REDIS_REST_URL: z.string().url().optional(),

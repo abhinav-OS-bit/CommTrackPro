@@ -123,8 +123,9 @@ export async function runReconciliation(
     // Fire off emails for newly detected missing payments (fire-and-forget)
     const admins = await prisma.user.findMany({ where: { agencyId, role: 'ADMIN' } });
     if (admins.length > 0) {
+      const activePoliciesMap = new Map(activePolicies.map(p => [p.id, p]));
       Promise.all(creates.map(async (c) => {
-        const policy = activePolicies.find((p) => p.id === c.policyId);
+        const policy = activePoliciesMap.get(c.policyId);
         if (policy) {
           const emailData = {
             policyNumber: policy.policyNumber,

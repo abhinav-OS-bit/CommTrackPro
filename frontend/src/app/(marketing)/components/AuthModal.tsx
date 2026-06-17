@@ -46,6 +46,10 @@ export default function AuthModal() {
     const authParam = searchParams.get('auth');
     if (authParam === 'login' || authParam === 'signup') {
       openAuthModal(authParam);
+      // Remove the ?auth= param from the URL so it doesn't re-trigger on subsequent navigations
+      const url = new URL(window.location.href);
+      url.searchParams.delete('auth');
+      window.history.replaceState({}, '', url.pathname + url.search);
     }
   }, [searchParams, openAuthModal]);
 
@@ -136,7 +140,7 @@ export default function AuthModal() {
     <Dialog open={authModalOpen} onOpenChange={closeAuthModal}>
       <DialogContent className="sm:max-w-md bg-[#0f131d] border border-white/[0.08] p-0 overflow-hidden shadow-2xl rounded-2xl">
         <DialogTitle className="sr-only">{authModalView === 'login' ? 'Sign In' : 'Sign Up'}</DialogTitle>
-        
+
         <div className="p-8">
           {/* Header */}
           <div className="flex flex-col items-center mb-8">
@@ -247,8 +251,8 @@ export default function AuthModal() {
           {/* Toggle View */}
           <p className="text-center text-[#8c909f] text-sm mt-6">
             {authModalView === 'login' ? "No account? " : "Already have an account? "}
-            <button 
-              type="button" 
+            <button
+              type="button"
               onClick={() => switchView(authModalView === 'login' ? 'signup' : 'login')}
               className="text-[#3b82f6] hover:text-[#adc6ff] font-medium transition-colors"
             >

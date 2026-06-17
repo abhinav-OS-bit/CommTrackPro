@@ -44,7 +44,9 @@ export async function proxy(request: NextRequest) {
     pathname.startsWith('/login') ||
     pathname.startsWith('/signup') ||
     pathname.startsWith('/forgot-password') ||
-    pathname.startsWith('/auth');
+    pathname.startsWith('/auth') ||
+    pathname.startsWith('/legal') ||
+    pathname.startsWith('/onboarding');
 
   // 1. If no user and NOT a public route -> redirect to landing page with login modal
   if (!user && !isPublicRoute) {

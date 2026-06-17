@@ -24,6 +24,7 @@ export default async function DashboardLayout({
     redirect('/?auth=login');
   }
 
+
   // Prefetch user data on the server to avoid client-side waterfalls
   const queryClient = new QueryClient();
   await queryClient.prefetchQuery({

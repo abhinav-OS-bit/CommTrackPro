@@ -167,8 +167,9 @@ router.get('/export', requireAuth, async (req: Request, res: Response): Promise<
       res.write(TRANSACTIONS_CSV_HEADER + '\n');
       
       const batchSize = 1000;
-      let skip = 0;
+      let lastCursor: string | undefined = undefined;
       let hasMore = true;
+      let count = 0;
 
       while (hasMore) {
         const batch = await prisma.commissionTransaction.findMany({
@@ -177,9 +178,15 @@ router.get('/export', requireAuth, async (req: Request, res: Response): Promise<
             carrier: { select: { id: true, name: true } },
             producer: { select: { id: true, name: true } },
           },
-          orderBy: { transactionDate: 'desc' },
-          skip,
+          orderBy: [
+            { transactionDate: 'desc' },
+            { id: 'asc' }
+          ],
           take: batchSize,
+          ...(lastCursor && {
+            skip: 1,
+            cursor: { id: lastCursor },
+          }),
         });
 
         if (batch.length === 0) {
@@ -190,9 +197,11 @@ router.get('/export', requireAuth, async (req: Request, res: Response): Promise<
         const csvLines = batch.map((t: any) => transactionToCSVRow(t));
         res.write(csvLines.join('\n') + '\n');
 
-        skip += batchSize;
+        lastCursor = batch[batch.length - 1].id;
+        count += batch.length;
+
         // Optionally cap at 1 million to prevent infinite loops, though count is finite
-        if (skip >= 1000000) break;
+        if (count >= 1000000) break;
       }
       res.end();
     }

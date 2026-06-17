@@ -1,7 +1,9 @@
 import OpenAI from 'openai';
+import { GoogleGenerativeAI } from '@google/generative-ai';
 import { env } from '../../env';
 
-const openai = new OpenAI({ apiKey: env.OPENAI_API_KEY });
+const openai = env.OPENAI_API_KEY ? new OpenAI({ apiKey: env.OPENAI_API_KEY }) : null;
+const genAI = env.GEMINI_API_KEY ? new GoogleGenerativeAI(env.GEMINI_API_KEY) : null;
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -94,33 +96,69 @@ Return JSON in exactly this format:
     const base64Image = imageBuffer.toString('base64');
     const imageUrl = `data:${mimeType};base64,${base64Image}`;
 
-    const messages: any[] = [
-      { role: 'system', content: systemPrompt },
-      {
-        role: 'user',
-        content: [
-          { type: 'text', text: userPrompt },
-          {
-            type: 'image_url',
-            image_url: {
-              url: imageUrl,
+    let content: string | null = null;
+
+    if (env.AI_PROVIDER === 'gemini' && genAI) {
+      const model = genAI.getGenerativeModel({
+        model: 'gemini-1.5-flash',
+        generationConfig: {
+          temperature: 0.1,
+          responseMimeType: 'application/json',
+        },
+      });
+
+      const imagePart = {
+        inlineData: {
+          data: base64Image,
+          mimeType,
+        },
+      };
+
+      const result = await model.generateContent([
+        { text: systemPrompt },
+        { text: userPrompt },
+        imagePart,
+      ]);
+
+      content = result.response.text();
+    } else if (openai) {
+      const messages: any[] = [
+        { role: 'system', content: systemPrompt },
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: userPrompt },
+            {
+              type: 'image_url',
+              image_url: {
+                url: imageUrl,
+              },
             },
-          },
-        ],
-      },
-    ];
+          ],
+        },
+      ];
 
-    const response = await openai.chat.completions.create({
-      model: 'gpt-4o',
-      messages,
-      temperature: 0.1,
-      response_format: { type: 'json_object' },
-      max_tokens: 8000,
-    });
+      const response = await openai.chat.completions.create({
+        model: 'gpt-4o',
+        messages,
+        temperature: 0.1,
+        response_format: { type: 'json_object' },
+        max_tokens: 8000,
+      });
 
-    const content = response.choices[0].message.content;
+      content = response.choices[0].message.content;
+    } else {
+      throw new Error('No AI provider configured');
+    }
+
     if (!content) throw new Error('No response from AI parser');
-    return JSON.parse(content) as ParsedStatement;
+    const parsed = JSON.parse(content) as ParsedStatement;
+    
+    if (!parsed.rows || parsed.rows.length === 0) {
+      throw new Error('No commission rows could be extracted from this image. The statement might be unreadable or not a valid commission statement.');
+    }
+    
+    return parsed;
   } else {
     // ─── Text Chunking Strategy ───────────────────────────────────────────
     const CHUNK_SIZE = 12000;
@@ -134,6 +172,8 @@ Return JSON in exactly this format:
     let carrierName: string | null = null;
     let statementPeriod: string | null = null;
     let totalAmount = 0;
+    let successfulChunks = 0;
+    let lastError: any = null;
 
     for (let i = 0; i < chunks.length; i++) {
       const chunk = chunks[i];
@@ -165,21 +205,43 @@ Return JSON in exactly this format:
   ]
 }`;
 
-      const messages: any[] = [
-        { role: 'system', content: systemPrompt },
-        { role: 'user', content: userPrompt },
-      ];
-
       try {
-        const response = await openai.chat.completions.create({
-          model: 'gpt-4o',
-          messages,
-          temperature: 0.1,
-          response_format: { type: 'json_object' },
-          max_tokens: 8000,
-        });
+        let content: string | null = null;
 
-        const content = response.choices[0].message.content;
+        if (env.AI_PROVIDER === 'gemini' && genAI) {
+          const model = genAI.getGenerativeModel({
+            model: 'gemini-1.5-flash',
+            generationConfig: {
+              temperature: 0.1,
+              responseMimeType: 'application/json',
+            },
+          });
+
+          const result = await model.generateContent([
+            { text: systemPrompt },
+            { text: userPrompt },
+          ]);
+
+          content = result.response.text();
+        } else if (openai) {
+          const messages: any[] = [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: userPrompt },
+          ];
+
+          const response = await openai.chat.completions.create({
+            model: 'gpt-4o',
+            messages,
+            temperature: 0.1,
+            response_format: { type: 'json_object' },
+            max_tokens: 8000,
+          });
+
+          content = response.choices[0].message.content;
+        } else {
+          throw new Error('No AI provider configured');
+        }
+
         if (!content) continue;
 
         const parsedChunk = JSON.parse(content) as ParsedStatement;
@@ -191,9 +253,19 @@ Return JSON in exactly this format:
         if (parsedChunk.rows && parsedChunk.rows.length > 0) {
           allRows.push(...parsedChunk.rows);
         }
+        successfulChunks++;
       } catch (err) {
+        lastError = err;
         console.error(`[AI Parser] Error parsing chunk ${i + 1}/${chunks.length}:`, err);
       }
+    }
+
+    if (successfulChunks === 0 && chunks.length > 0) {
+      throw new Error(lastError?.message || 'Failed to parse any content from the statement. Please try again.');
+    }
+
+    if (allRows.length === 0) {
+      throw new Error('No commission rows could be extracted from this document. The statement might be unreadable or not a valid commission statement.');
     }
 
     // Re-index rows sequentially across chunks

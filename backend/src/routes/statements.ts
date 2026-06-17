@@ -211,10 +211,10 @@ async function processStatementAsync(
 
     // Bulk-update all matched rows in ONE query using Postgres UPDATE ... FROM (VALUES ...)
     if (matchPairs.length > 0) {
-      const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-      if (!uuidRegex.test(statementId)) throw new Error(`Invalid statementId: ${statementId}`);
+      const idRegex = /^[a-zA-Z0-9-]+$/;
+      if (!idRegex.test(statementId)) throw new Error(`Invalid statementId: ${statementId}`);
       for (const { policyId } of matchPairs) {
-        if (!uuidRegex.test(policyId)) throw new Error(`Invalid policyId: ${policyId}`);
+        if (!idRegex.test(policyId)) throw new Error(`Invalid policyId: ${policyId}`);
       }
 
       const valuesClauses = matchPairs
@@ -233,7 +233,7 @@ async function processStatementAsync(
     // Update statement with results
     const totalAmount =
       parsed.totalAmount ??
-      parsed.rows.reduce((sum, r) => sum + (r.commissionAmount ?? 0), 0);
+      Math.round(parsed.rows.reduce((sum, r) => sum + Math.round((r.commissionAmount ?? 0) * 100), 0)) / 100;
 
     await prisma.statement.update({
       where: { id: statementId },
@@ -611,8 +611,22 @@ router.post(
 
       // Pre-load ALL split rules for this agency to avoid N+1 inside calculateSplit
       const splitRules = await prisma.splitRule.findMany({
-        where: { agencyId: ctx.agencyId }
+        where: { agencyId: ctx.agencyId },
+        orderBy: [
+          { policyId: 'asc' }, // non-null (specific) sorts before null (general)
+          { carrierId: 'asc' },
+          { priority: 'desc' },
+        ]
       });
+
+      // Group split rules by producerId to avoid O(N*M) iteration
+      const rulesByProducer = new Map<string, typeof splitRules>();
+      for (const rule of splitRules) {
+        const key = rule.producerId || 'GLOBAL';
+        const list = rulesByProducer.get(key) || [];
+        list.push(rule);
+        rulesByProducer.set(key, list);
+      }
 
       let transactionsCreated = 0;
       let totalAmount = 0;
@@ -642,12 +656,15 @@ router.post(
         const producerId = matchedPolicy?.producerId ?? null;
 
         const agencyCommission = Number(row.parsedCommission ?? 0);
+        const producerSpecific = producerId ? (rulesByProducer.get(producerId) || []) : [];
+        const globalRules = rulesByProducer.get('GLOBAL') || [];
+        const producerRules = [...producerSpecific, ...globalRules];
         const { producerAmount, agencyNet } = calculateSplitSync(
           rowCarrierId,
           policyId,
           producerId,
           agencyCommission,
-          splitRules
+          producerRules
         );
 
         const txId = crypto.randomUUID();
@@ -690,9 +707,9 @@ router.post(
         //    Uses a Postgres UPDATE ... FROM (VALUES ...) join pattern to
         //    replace the previous O(n) sequential updates that caused timeouts.
         if (rowToTxMapping.length > 0) {
-          const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+          const idRegex = /^[a-zA-Z0-9-]+$/;
           for (const { rowId, txId } of rowToTxMapping) {
-            if (!uuidRegex.test(txId)) throw new Error(`Invalid txId: ${txId}`);
+            if (!idRegex.test(txId)) throw new Error(`Invalid txId: ${txId}`);
           }
 
           const valuesClauses = rowToTxMapping

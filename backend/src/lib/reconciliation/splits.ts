@@ -11,29 +11,36 @@ export function calculateSplitSync(
   agencyCommission: number,
   preloadedRules: any[]
 ): { producerAmount: number; agencyNet: number } {
-  // If no producer, agency keeps everything
   if (!producerId) {
     return { producerAmount: 0, agencyNet: agencyCommission };
   }
 
-  const rules = preloadedRules
-    .filter((r) => r.producerId === producerId)
-    .filter((r) => {
-      const matchesPolicy = policyId && r.carrierId === carrierId && r.policyId === policyId;
-      const matchesCarrier = r.carrierId === carrierId && !r.policyId;
-      const matchesGlobal = !r.carrierId && !r.policyId;
-      return matchesPolicy || matchesCarrier || matchesGlobal;
-    })
-    .sort((a, b) => {
-      // specificity sort: non-null policyId first, then non-null carrierId, then priority
+  // Find all rules that match the criteria.
+  const matches = preloadedRules.filter((r) => {
+    // Enforce producer match as a fallback in case the caller didn't pre-filter
+    if (r.producerId !== producerId) return false;
+
+    const matchesPolicy = policyId && r.carrierId === carrierId && r.policyId === policyId;
+    const matchesCarrier = r.carrierId === carrierId && !r.policyId;
+    const matchesGlobal = !r.carrierId && !r.policyId;
+    
+    return matchesPolicy || matchesCarrier || matchesGlobal;
+  });
+
+  // If the caller failed to pre-sort the rules by specificity, we MUST sort them here
+  // to ensure we don't accidentally pick a generic rule over a highly specific one.
+  // Because `matches` only contains rules for this producer, sorting is extremely fast O(1).
+  if (matches.length > 1) {
+    matches.sort((a, b) => {
       if (a.policyId && !b.policyId) return -1;
       if (!a.policyId && b.policyId) return 1;
       if (a.carrierId && !b.carrierId) return -1;
       if (!a.carrierId && b.carrierId) return 1;
       return (b.priority || 0) - (a.priority || 0);
     });
+  }
 
-  return applyRule(rules, agencyCommission);
+  return applyRule(matches, agencyCommission);
 }
 
 /**

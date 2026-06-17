@@ -24,6 +24,7 @@ test.describe('Phase 11: Edge Cases & Stress Testing', () => {
     fs.writeFileSync(filePath, content);
 
     await page.goto('/statements/upload');
+    await expect(page.getByRole('heading', { name: 'Upload Statement' })).toBeVisible();
     await page.locator('input[type="file"]').setInputFiles(filePath);
     await page.locator('select').first().selectOption({ label: 'UnitedHealthcare' });
     await page.locator('select').nth(1).selectOption({ index: 6 }); // June
@@ -52,6 +53,7 @@ test.describe('Phase 11: Edge Cases & Stress Testing', () => {
     fs.writeFileSync(filePath, content);
 
     await page.goto('/statements/upload');
+    await expect(page.getByRole('heading', { name: 'Upload Statement' })).toBeVisible();
     await page.locator('input[type="file"]').setInputFiles(filePath);
     await page.locator('select').first().selectOption({ label: 'Aetna' });
     await page.locator('select').nth(1).selectOption({ index: 6 });
@@ -80,6 +82,7 @@ test.describe('Phase 11: Edge Cases & Stress Testing', () => {
     fs.writeFileSync(filePath, content);
 
     await page.goto('/statements/upload');
+    await expect(page.getByRole('heading', { name: 'Upload Statement' })).toBeVisible();
     await page.locator('input[type="file"]').setInputFiles(filePath);
     await page.locator('select').first().selectOption({ label: 'Humana' });
     await page.locator('select').nth(1).selectOption({ index: 6 });
@@ -108,6 +111,7 @@ test.describe('Phase 11: Edge Cases & Stress Testing', () => {
     fs.writeFileSync(filePath, content);
 
     await page.goto('/statements/upload');
+    await expect(page.getByRole('heading', { name: 'Upload Statement' })).toBeVisible();
     await page.locator('input[type="file"]').setInputFiles(filePath);
     await page.locator('select').first().selectOption({ label: 'Mutual of Omaha' });
     await page.locator('select').nth(1).selectOption({ index: 6 });
@@ -211,6 +215,7 @@ test.describe('Phase 11: Edge Cases & Stress Testing', () => {
     const imagePath = require('path').join(__dirname, '../sample-statement.png');
 
     await page.goto('/statements/upload');
+    await expect(page.getByRole('heading', { name: 'Upload Statement' })).toBeVisible();
     await page.locator('input[type="file"]').setInputFiles(imagePath);
     await page.locator('select').first().selectOption({ label: 'UnitedHealthcare' });
     await page.locator('select').nth(1).selectOption({ index: 3 }); // Some month

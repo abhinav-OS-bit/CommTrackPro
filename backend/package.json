@@ -11,6 +11,7 @@
     "db:migrate": "prisma migrate deploy --config prisma.config.ts"
   },
   "dependencies": {
+    "@google/generative-ai": "^0.24.1",
     "@lemonsqueezy/lemonsqueezy.js": "^4.0.0",
     "@prisma/client": "^6.19.3",
     "@react-pdf/renderer": "^4.5.1",
