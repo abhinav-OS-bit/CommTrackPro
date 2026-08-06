@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useCarriers } from '@/hooks/useCarriers';
+import { useDebounce } from '@/hooks/useDebounce';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { StatusBadge } from '@/components/shared/StatusBadge';
@@ -47,11 +48,12 @@ const LOB_COLORS: Record<string, string> = {
 export default function CarriersPage() {
   const [search, setSearch] = useState('');
   const [showArchived, setShowArchived] = useState(false);
+  const debouncedSearch = useDebounce(search, 300);
   const router = useRouter();
   const { data: carriers, isLoading } = useCarriers(showArchived);
 
   const filtered = (carriers ?? []).filter((c) =>
-    c.name.toLowerCase().includes(search.toLowerCase())
+    c.name.toLowerCase().includes(debouncedSearch.toLowerCase())
   );
 
   return (
@@ -87,7 +89,7 @@ export default function CarriersPage() {
       </div>
 
       {/* Loading state */}
-      {isLoading && (
+      {isLoading && !carriers && (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {[1, 2, 3].map((i) => (
             <div key={i} className="bg-white rounded-xl border border-slate-200 p-5 space-y-4">

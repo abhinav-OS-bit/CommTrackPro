@@ -181,6 +181,36 @@ async function processStatementAsync(
 
     await prisma.statementRow.createMany({ data: rowsData });
 
+    // ─── Auto-Carrier Detection ──────────────────────────────────────────
+    // If the user didn't select a carrier, try to match the AI-extracted carrier name
+    if (!carrierId && parsed.carrierName) {
+      const allCarriers = await prisma.carrier.findMany({
+        where: { agencyId },
+        select: { id: true, name: true },
+      });
+
+      const normalizeCarrier = (s: string) => s.replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+      const extractedNorm = normalizeCarrier(parsed.carrierName);
+
+      // Try exact normalized match first
+      let matchedCarrier = allCarriers.find(c => normalizeCarrier(c.name) === extractedNorm);
+
+      // If no exact match, try substring/includes match
+      if (!matchedCarrier) {
+        matchedCarrier = allCarriers.find(c =>
+          extractedNorm.includes(normalizeCarrier(c.name)) ||
+          normalizeCarrier(c.name).includes(extractedNorm)
+        );
+      }
+
+      if (matchedCarrier) {
+        carrierId = matchedCarrier.id;
+        console.log(`[Auto-Carrier] Matched "${parsed.carrierName}" → "${matchedCarrier.name}" (${matchedCarrier.id})`);
+      } else {
+        console.log(`[Auto-Carrier] No match found for "${parsed.carrierName}". Statement will have no carrier assigned.`);
+      }
+    }
+
     // Auto-match policy numbers to existing policies.
     // Use parsed.rows directly — no need to re-query the DB after createMany.
     const policies = await prisma.policy.findMany({
@@ -448,14 +478,61 @@ router.get('/:id/rows', requireAuth, async (req: Request, res: Response): Promis
       return;
     }
 
-    const { reviewStatus } = req.query as Record<string, string>;
-    const where: any = { statementId };
-    if (reviewStatus) where.reviewStatus = reviewStatus;
+    const {
+      page = '1',
+      limit = '50',
+      status,
+      search,
+    } = req.query as Record<string, string>;
 
-    const rows = await prisma.statementRow.findMany({
-      where,
-      orderBy: { rowIndex: 'asc' },
-    });
+    const pageNum = Math.max(1, Number(page));
+    const limitNum = Math.min(100, Math.max(1, Number(limit)));
+    const skip = (pageNum - 1) * limitNum;
+
+    // Build filter
+    const where: any = { statementId };
+
+    if (status === 'MATCHED') {
+      where.matchedPolicyId = { not: null };
+      where.reviewStatus = { not: 'SKIPPED' };
+    } else if (status === 'NEEDS_REVIEW') {
+      where.matchedPolicyId = null;
+      where.carrierId = { not: null };
+      where.reviewStatus = { not: 'SKIPPED' };
+    } else if (status === 'NO_MATCH') {
+      where.matchedPolicyId = null;
+      where.carrierId = null;
+      where.reviewStatus = { not: 'SKIPPED' };
+    } else if (status === 'SKIPPED') {
+      where.reviewStatus = 'SKIPPED';
+    }
+    // If no status filter, return all rows
+
+    if (search) {
+      where.OR = [
+        { parsedPolicyNumber: { contains: search, mode: 'insensitive' } },
+        { parsedInsuredName: { contains: search, mode: 'insensitive' } },
+      ];
+    }
+
+    // Run paginated query + count in parallel
+    const [rows, total, counts] = await Promise.all([
+      prisma.statementRow.findMany({
+        where,
+        orderBy: { rowIndex: 'asc' },
+        skip,
+        take: limitNum,
+      }),
+      prisma.statementRow.count({ where }),
+      // Always compute counts for ALL filter tabs (regardless of active filter)
+      Promise.all([
+        prisma.statementRow.count({ where: { statementId } }),
+        prisma.statementRow.count({ where: { statementId, matchedPolicyId: { not: null }, reviewStatus: { not: 'SKIPPED' } } }),
+        prisma.statementRow.count({ where: { statementId, matchedPolicyId: null, carrierId: { not: null }, reviewStatus: { not: 'SKIPPED' } } }),
+        prisma.statementRow.count({ where: { statementId, matchedPolicyId: null, carrierId: null, reviewStatus: { not: 'SKIPPED' } } }),
+        prisma.statementRow.count({ where: { statementId, reviewStatus: 'SKIPPED' } }),
+      ]),
+    ]);
 
     // Enrich with matched policy names
     const matchedIds = rows
@@ -478,12 +555,93 @@ router.get('/:id/rows', requireAuth, async (req: Request, res: Response): Promis
         : null,
     }));
 
-    res.json(enrichedRows);
+    res.json({
+      data: enrichedRows,
+      pagination: {
+        page: pageNum,
+        limit: limitNum,
+        total,
+        totalPages: Math.ceil(total / limitNum),
+      },
+      counts: {
+        all: counts[0],
+        matched: counts[1],
+        needsReview: counts[2],
+        noMatch: counts[3],
+        skipped: counts[4],
+      },
+    });
   } catch (err) {
     console.error('[GET /api/statements/:id/rows]', err);
     res.status(500).json({ error: 'Internal server error' });
   }
 });
+
+// ─── PATCH /api/statements/:id/rows-batch ─────────────────────────────────────
+
+router.patch(
+  '/:id/rows-batch',
+  requireAuth,
+  async (req: Request, res: Response): Promise<void> => {
+    try {
+      const ctx = await getAgencyContext(req, res);
+      if (!ctx) return;
+
+      const statementId = req.params.id as string;
+      const { rowIds, data } = req.body;
+
+      if (!Array.isArray(rowIds) || rowIds.length === 0) {
+        res.status(400).json({ error: 'rowIds must be a non-empty array' });
+        return;
+      }
+
+      const statement = await prisma.statement.findFirst({
+        where: { id: statementId, agencyId: ctx.agencyId },
+        select: { id: true, parseStatus: true },
+      });
+      if (!statement) {
+        res.status(404).json({ error: 'Not found' });
+        return;
+      }
+      if (statement.parseStatus === 'CONFIRMED') {
+        res.status(409).json({ error: 'Statement already confirmed' });
+        return;
+      }
+
+      const allowedKeys = [
+        'parsedPolicyNumber',
+        'parsedInsuredName',
+        'parsedProductType',
+        'parsedPremium',
+        'parsedCommission',
+        'parsedPaymentType',
+        'matchedPolicyId',
+        'carrierId',
+        'reviewStatus',
+      ];
+
+      const updateData: any = {};
+      for (const key of allowedKeys) {
+        if (data && data[key] !== undefined) {
+          updateData[key] = data[key];
+        }
+      }
+
+      await prisma.statementRow.updateMany({
+        where: {
+          id: { in: rowIds },
+          statementId,
+        },
+        data: updateData,
+      });
+
+      res.json({ success: true, count: rowIds.length });
+    } catch (err) {
+      console.error('[PATCH /api/statements/:id/rows-batch]', err);
+      res.status(500).json({ error: 'Internal server error' });
+    }
+  }
+);
 
 // ─── PATCH /api/statements/:id/rows/:rowId ───────────────────────────────────
 

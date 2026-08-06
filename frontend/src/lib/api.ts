@@ -475,12 +475,50 @@ export async function getStatement(id: string): Promise<Statement> {
   return apiFetch<Statement>(`/api/statements/${id}`);
 }
 
+export interface StatementRowsResponse {
+  data: StatementRow[];
+  pagination: {
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+  };
+  counts: {
+    all: number;
+    matched: number;
+    needsReview: number;
+    noMatch: number;
+    skipped: number;
+  };
+}
+
 export async function getStatementRows(
   statementId: string,
-  reviewStatus?: string
-): Promise<StatementRow[]> {
-  const qs = reviewStatus ? `?reviewStatus=${reviewStatus}` : '';
-  return apiFetch<StatementRow[]>(`/api/statements/${statementId}/rows${qs}`);
+  params?: {
+    page?: number;
+    limit?: number;
+    status?: string;
+    search?: string;
+  }
+): Promise<StatementRowsResponse> {
+  const searchParams = new URLSearchParams();
+  if (params?.page) searchParams.set('page', String(params.page));
+  if (params?.limit) searchParams.set('limit', String(params.limit));
+  if (params?.status) searchParams.set('status', params.status);
+  if (params?.search) searchParams.set('search', params.search);
+  const qs = searchParams.toString();
+  return apiFetch<StatementRowsResponse>(`/api/statements/${statementId}/rows${qs ? `?${qs}` : ''}`);
+}
+
+export async function batchUpdateStatementRows(
+  statementId: string,
+  rowIds: string[],
+  data: Partial<StatementRow>
+): Promise<{ success: boolean; count: number }> {
+  return apiFetch<{ success: boolean; count: number }>(`/api/statements/${statementId}/rows-batch`, {
+    method: 'PATCH',
+    body: JSON.stringify({ rowIds, data }),
+  });
 }
 
 export async function uploadStatement(formData: FormData): Promise<UploadStatementResponse> {

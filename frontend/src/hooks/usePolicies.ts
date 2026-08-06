@@ -22,6 +22,7 @@ export function usePolicies(params?: {
     queryKey: ['policies', params],
     queryFn: () => getPolicies(params),
     staleTime: 2 * 60 * 1000, // 2 minutes
+    placeholderData: (prev: any) => prev,
   });
 }
 
@@ -31,6 +32,7 @@ export function usePolicy(id: string) {
     queryFn: () => getPolicy(id),
     enabled: !!id,
     staleTime: 2 * 60 * 1000,
+    placeholderData: (prev: any) => prev,
   });
 }
 

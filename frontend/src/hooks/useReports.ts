@@ -10,5 +10,6 @@ export function useReport(filters: ReportFilters | null) {
     queryFn: () => getReport(filters!),
     enabled: !!filters,
     staleTime: 2 * 60 * 1000, // 2 minutes
+    placeholderData: (prev: any) => prev,
   });
 }

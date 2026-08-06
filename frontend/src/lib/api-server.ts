@@ -19,3 +19,37 @@ export async function getMeServer() {
   if (!res.ok) return null;
   return res.json();
 }
+
+export async function getDashboardServer() {
+  const supabase = await createClient();
+  const { data: { session } } = await supabase.auth.getSession();
+
+  if (!session?.access_token) return null;
+
+  const res = await fetch(`${API_URL}/api/dashboard`, {
+    headers: {
+      'Authorization': `Bearer ${session.access_token}`,
+    },
+    next: { revalidate: 60 },
+  });
+
+  if (!res.ok) return null;
+  return res.json();
+}
+
+export async function getCarriersServer() {
+  const supabase = await createClient();
+  const { data: { session } } = await supabase.auth.getSession();
+
+  if (!session?.access_token) return [];
+
+  const res = await fetch(`${API_URL}/api/carriers?includeArchived=false`, {
+    headers: {
+      'Authorization': `Bearer ${session.access_token}`,
+    },
+    next: { revalidate: 60 },
+  });
+
+  if (!res.ok) return [];
+  return res.json();
+}

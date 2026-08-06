@@ -172,7 +172,7 @@ router.get('/export', requireAuth, async (req: Request, res: Response): Promise<
       let count = 0;
 
       while (hasMore) {
-        const batch = await prisma.commissionTransaction.findMany({
+        const batch: any[] = await prisma.commissionTransaction.findMany({
           where,
           include: {
             carrier: { select: { id: true, name: true } },

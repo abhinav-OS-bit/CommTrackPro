@@ -14,6 +14,7 @@ import {
 import { StatusBadge } from '@/components/shared/StatusBadge';
 import { useTransactions } from '@/hooks/useTransactions';
 import { useCarriers } from '@/hooks/useCarriers';
+import { useDebounce } from '@/hooks/useDebounce';
 import { getTransactionExportUrl } from '@/lib/api';
 import type { TransactionFilters, Transaction } from '@/lib/api';
 import {
@@ -68,6 +69,7 @@ export default function LedgerPage() {
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [expandedRowId, setExpandedRowId] = useState<string | null>(null);
+  const debouncedSearchTerm = useDebounce(searchTerm, 300);
 
   const { data: carriersData } = useCarriers();
   const carriers = carriersData ?? [];
@@ -76,7 +78,7 @@ export default function LedgerPage() {
     ...filters,
     ...(carrierFilter !== 'ALL' ? { carrierId: carrierFilter } : {}),
     ...(paymentTypeFilter !== 'ALL' ? { paymentType: paymentTypeFilter } : {}),
-    ...(searchTerm ? { search: searchTerm } : {}),
+    ...(debouncedSearchTerm ? { search: debouncedSearchTerm } : {}),
     ...(startDate ? { startDate } : {}),
     ...(endDate ? { endDate } : {}),
   };

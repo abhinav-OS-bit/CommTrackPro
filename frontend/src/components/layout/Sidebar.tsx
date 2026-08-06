@@ -3,7 +3,9 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { cn } from '@/lib/utils';
+import { getCarriers, getDashboard, getPolicies, getStatements, getTransactions, getMissingPayments, getProducers } from '@/lib/api';
 import { useUIStore } from '@/store/ui';
 import {
   LayoutDashboard,
@@ -49,6 +51,25 @@ export function Sidebar() {
   const missingCount = user?.missingCount ?? 0;
   const pathname = usePathname();
   const { sidebarOpen, setSidebarOpen } = useUIStore();
+  const queryClient = useQueryClient();
+
+  const handlePrefetch = (href: string) => {
+    if (href === '/dashboard') {
+      queryClient.prefetchQuery({ queryKey: ['dashboard'], queryFn: getDashboard, staleTime: 2 * 60 * 1000 });
+    } else if (href === '/carriers') {
+      queryClient.prefetchQuery({ queryKey: ['carriers', { includeArchived: false }], queryFn: () => getCarriers(false), staleTime: 5 * 60 * 1000 });
+    } else if (href === '/policies') {
+      queryClient.prefetchQuery({ queryKey: ['policies', { status: 'ACTIVE', page: 1, pageSize: 50 }], queryFn: () => getPolicies({ status: 'ACTIVE', page: 1, pageSize: 50 }), staleTime: 2 * 60 * 1000 });
+    } else if (href === '/statements') {
+      queryClient.prefetchQuery({ queryKey: ['statements', { page: 1, pageSize: 20 }], queryFn: () => getStatements({ page: 1, pageSize: 20 }), staleTime: 2 * 60 * 1000 });
+    } else if (href === '/ledger') {
+      queryClient.prefetchQuery({ queryKey: ['transactions', { page: 1, pageSize: 50, sortBy: 'transactionDate', sortOrder: 'desc' }], queryFn: () => getTransactions({ page: 1, pageSize: 50, sortBy: 'transactionDate', sortOrder: 'desc' }), staleTime: 2 * 60 * 1000 });
+    } else if (href === '/missing') {
+      queryClient.prefetchQuery({ queryKey: ['missing-payments', { page: 1, pageSize: 50 }], queryFn: () => getMissingPayments({ page: 1, pageSize: 50 }), staleTime: 2 * 60 * 1000 });
+    } else if (href === '/producers') {
+      queryClient.prefetchQuery({ queryKey: ['producers'], queryFn: getProducers, staleTime: 5 * 60 * 1000 });
+    }
+  };
 
   // Close on route change (mobile)
   useEffect(() => {
@@ -84,6 +105,8 @@ export function Sidebar() {
             <Link
               key={href}
               href={href}
+              onMouseEnter={() => handlePrefetch(href)}
+              onFocus={() => handlePrefetch(href)}
               className={cn(
                 'flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-all duration-150 group',
                 isActive

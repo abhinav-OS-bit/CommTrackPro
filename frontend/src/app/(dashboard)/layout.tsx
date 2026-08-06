@@ -6,7 +6,7 @@ import { Toaster } from '@/components/ui/sonner';
 import QueryProvider from '@/components/providers/QueryProvider';
 import { TrialBanner } from '@/components/dashboard/TrialBanner';
 import { dehydrate, HydrationBoundary, QueryClient } from '@tanstack/react-query';
-import { getMeServer } from '@/lib/api-server';
+import { getMeServer, getDashboardServer, getCarriersServer } from '@/lib/api-server';
 import { WalkthroughOverlay } from '@/components/walkthrough/WalkthroughOverlay';
 import { WalkthroughWelcome } from '@/components/walkthrough/WalkthroughWelcome';
 
@@ -27,10 +27,20 @@ export default async function DashboardLayout({
 
   // Prefetch user data on the server to avoid client-side waterfalls
   const queryClient = new QueryClient();
-  await queryClient.prefetchQuery({
-    queryKey: ['me'],
-    queryFn: getMeServer,
-  });
+  await Promise.all([
+    queryClient.prefetchQuery({
+      queryKey: ['me'],
+      queryFn: getMeServer,
+    }),
+    queryClient.prefetchQuery({
+      queryKey: ['dashboard'],
+      queryFn: getDashboardServer,
+    }),
+    queryClient.prefetchQuery({
+      queryKey: ['carriers', { includeArchived: false }],
+      queryFn: getCarriersServer,
+    }),
+  ]);
 
   return (
     <QueryProvider>

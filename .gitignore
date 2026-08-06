@@ -6,6 +6,7 @@ dist
 build
 coverage
 manual-test/
+scratch/
 
 # Playwright
 e2e/playwright-report/

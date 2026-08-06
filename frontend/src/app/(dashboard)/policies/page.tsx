@@ -4,6 +4,7 @@ import { useState, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { usePolicies } from '@/hooks/usePolicies';
 import { useCarriers } from '@/hooks/useCarriers';
+import { useDebounce } from '@/hooks/useDebounce';
 import { DataTable, DataTableColumn } from '@/components/shared/DataTable';
 import { StatusBadge } from '@/components/shared/StatusBadge';
 import { ExportButton } from '@/components/shared/ExportButton';
@@ -37,11 +38,12 @@ export default function PoliciesPage() {
   const [carrierFilter, setCarrierFilter] = useState('');
   const [renewingIn30, setRenewingIn30] = useState(false);
   const [page, setPage] = useState(1);
+  const debouncedSearch = useDebounce(search, 300);
 
   const { data: carriers } = useCarriers();
 
   const { data, isLoading } = usePolicies({
-    search: search || undefined,
+    search: debouncedSearch || undefined,
     status: statusFilter !== 'All' ? statusFilter : undefined,
     carrierId: carrierFilter || undefined,
     renewingIn: renewingIn30 ? 30 : undefined,

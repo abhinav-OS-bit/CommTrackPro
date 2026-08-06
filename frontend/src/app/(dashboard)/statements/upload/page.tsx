@@ -10,7 +10,7 @@ import { UploadDropzone } from '@/components/statements/UploadDropzone';
 import { ParseProgress } from '@/components/statements/ParseProgress';
 import { ReviewTable } from '@/components/statements/ReviewTable';
 import { useCarriers } from '@/hooks/useCarriers';
-import { useStatementRows, useConfirmStatement } from '@/hooks/useStatements';
+import { useConfirmStatement } from '@/hooks/useStatements';
 import { uploadStatement } from '@/lib/api';
 import type { Statement } from '@/lib/api';
 
@@ -29,11 +29,6 @@ export default function StatementUploadPage() {
   const [statement, setStatement] = useState<Statement | null>(null);
   const [isUploading, setIsUploading] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
-
-  // Fetch rows for review state
-  const { data: rows } = useStatementRows(
-    state === 'review' ? statementId : null
-  );
 
   const handleFileSelected = useCallback((file: File) => {
     setSelectedFile(file);
@@ -72,9 +67,8 @@ export default function StatementUploadPage() {
   const handleConfirm = async () => {
     if (!statementId) return;
 
-    const nonSkipped = (rows ?? []).filter((r) => r.reviewStatus !== 'SKIPPED').length;
     const ok = window.confirm(
-      `This will create ${nonSkipped} commission transactions. Statement confirmation cannot be undone. Continue?`
+      `Statement confirmation cannot be undone. Continue?`
     );
     if (!ok) return;
 
@@ -211,7 +205,7 @@ export default function StatementUploadPage() {
       )}
 
       {/* ──── STATE 3: Review ──── */}
-      {state === 'review' && rows && (
+      {state === 'review' && (
         <div>
           <div className="mb-6 flex justify-between items-start">
             <div>
@@ -232,7 +226,6 @@ export default function StatementUploadPage() {
 
           <ReviewTable
             statementId={statementId!}
-            rows={rows}
             onConfirm={handleConfirm}
             isConfirming={confirm.isPending}
           />
