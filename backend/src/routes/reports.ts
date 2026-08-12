@@ -42,7 +42,7 @@ async function generateReportData(
       // Get carrier names
       const carrierIds = grouped.map((g) => g.carrierId);
       const carriers = await prisma.carrier.findMany({
-        where: { id: { in: carrierIds } },
+        where: { id: { in: carrierIds }, agencyId },
         select: { id: true, name: true },
       });
       const carrierMap = new Map(carriers.map((c) => [c.id, c.name]));
@@ -85,7 +85,7 @@ async function generateReportData(
       // Get producer names
       const producerIds = grouped.map((g) => g.producerId).filter(Boolean) as string[];
       const producers = await prisma.producer.findMany({
-        where: { id: { in: producerIds } },
+        where: { id: { in: producerIds }, agencyId },
         select: { id: true, name: true },
       });
       const producerMap = new Map(producers.map((p) => [p.id, p.name]));
@@ -161,7 +161,7 @@ async function generateReportData(
 
       const carrierIds = grouped.map((g) => g.carrierId);
       const carriers = await prisma.carrier.findMany({
-        where: { id: { in: carrierIds } },
+        where: { id: { in: carrierIds }, agencyId },
         select: { id: true, name: true },
       });
       const carrierMap = new Map(carriers.map((c) => [c.id, c.name]));
@@ -195,28 +195,37 @@ async function generateReportData(
       const previousYear = currentYear - 1;
 
       // Group by month directly in PostgreSQL
-      let carrierFilterSql = '';
-      if (carrierId) {
-        carrierFilterSql = `AND "carrierId" = '${carrierId}'`; // In a real app, use parameterized query for everything, but since carrierId comes from Prisma query it's reasonably safe, though we can be safer by omitting it or using parameter if possible. Let's build a safe query.
-      }
+      const startDateQuery = new Date(previousYear, 0, 1);
+      const endDateQuery = new Date(currentYear, 11, 31, 23, 59, 59);
       
-      const queryParams: any[] = [baseWhere.agencyId, new Date(previousYear, 0, 1), new Date(currentYear, 11, 31, 23, 59, 59)];
-      if (carrierId) {
-        queryParams.push(carrierId);
-      }
+      let rawData: Array<{ year: number; month: number; total: string }>;
 
-      const rawData = await prisma.$queryRawUnsafe<Array<{ year: number; month: number; total: string }>>(`
-        SELECT 
-          EXTRACT(YEAR FROM "transactionDate")::int AS year,
-          EXTRACT(MONTH FROM "transactionDate")::int AS month,
-          SUM("agencyCommission")::text AS total
-        FROM "CommissionTransaction"
-        WHERE "agencyId" = $1
-          AND "transactionDate" >= $2
-          AND "transactionDate" <= $3
-          ${carrierId ? 'AND "carrierId" = $4' : ''}
-        GROUP BY year, month
-      `, ...queryParams);
+      if (carrierId) {
+        rawData = await prisma.$queryRaw<Array<{ year: number; month: number; total: string }>>`
+          SELECT 
+            EXTRACT(YEAR FROM "transactionDate")::int AS year,
+            EXTRACT(MONTH FROM "transactionDate")::int AS month,
+            SUM("agencyCommission")::text AS total
+          FROM "CommissionTransaction"
+          WHERE "agencyId" = ${baseWhere.agencyId}
+            AND "transactionDate" >= ${startDateQuery}
+            AND "transactionDate" <= ${endDateQuery}
+            AND "carrierId" = ${carrierId}
+          GROUP BY year, month
+        `;
+      } else {
+        rawData = await prisma.$queryRaw<Array<{ year: number; month: number; total: string }>>`
+          SELECT 
+            EXTRACT(YEAR FROM "transactionDate")::int AS year,
+            EXTRACT(MONTH FROM "transactionDate")::int AS month,
+            SUM("agencyCommission")::text AS total
+          FROM "CommissionTransaction"
+          WHERE "agencyId" = ${baseWhere.agencyId}
+            AND "transactionDate" >= ${startDateQuery}
+            AND "transactionDate" <= ${endDateQuery}
+          GROUP BY year, month
+        `;
+      }
 
       const months = [
         'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
@@ -287,7 +296,7 @@ async function generateReportData(
         ...new Set(missingPayments.map((mp) => mp.carrierId)),
       ];
       const carriers = await prisma.carrier.findMany({
-        where: { id: { in: carrierIds } },
+        where: { id: { in: carrierIds }, agencyId },
         select: { id: true, name: true },
       });
       const carrierMap = new Map(carriers.map((c) => [c.id, c.name]));

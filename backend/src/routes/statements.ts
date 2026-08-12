@@ -9,12 +9,42 @@ import { getAgencyContext } from '../utils/get-agency';
 import { supabaseAdmin } from '../lib/supabase';
 import { extractTextFromPDF, extractTextFromExcel, extractTextFromCSV } from '../lib/parsers';
 import { parseStatementWithAI, type ParsedStatement } from '../lib/openai/parser';
+import { createId } from '@paralleldrive/cuid2';
 import { calculateSplitSync } from '../lib/reconciliation/splits';
 import { runReconciliation } from '../lib/reconciliation/engine';
 import { runBackground } from '../utils/background';
 import { sendStatementParsed } from '../lib/email';
+import { z } from 'zod';
+import { validateRequest } from '../middleware/validate';
 
 const router = Router();
+
+// ─── Zod Schemas ─────────────────────────────────────────────────────────────
+const statementRowUpdateSchema = z.object({
+  parsedPolicyNumber: z.string().optional(),
+  parsedInsuredName: z.string().optional(),
+  parsedProductType: z.string().optional(),
+  parsedPremium: z.number().optional(),
+  parsedCommission: z.number().optional(),
+  parsedPaymentType: z.enum(['NEW_BUSINESS', 'RENEWAL', 'BONUS', 'OVERRIDE', 'CHARGEBACK', 'ADJUSTMENT']).optional(),
+  matchedPolicyId: z.string().nullable().optional(),
+  carrierId: z.string().nullable().optional(),
+  reviewStatus: z.enum(['PENDING', 'CORRECTED', 'CONFIRMED', 'SKIPPED']).optional(),
+});
+
+const batchUpdateStatementRowsSchema = z.object({
+  rowIds: z.array(z.string()).min(1, 'rowIds must be a non-empty array'),
+  data: statementRowUpdateSchema,
+});
+
+const confirmStatementSchema = z.object({
+  carrierId: z.string().optional(),
+});
+
+const uploadMetadataSchema = z.object({
+  carrierId: z.string().nullable().optional(),
+  statementPeriod: z.string().nullable().optional(),
+});
 
 // Multer — keep file in memory so we can forward to Supabase Storage
 const upload = multer({
@@ -152,8 +182,10 @@ async function processStatementAsync(
     // Get carrier name hint if carrierId provided
     let carrierHint: string | undefined;
     if (carrierId) {
-      const carrier = await prisma.carrier.findUnique({ where: { id: carrierId } });
-      carrierHint = carrier?.name;
+      const carrier = await prisma.carrier.findFirst({ where: { id: carrierId, agencyId } });
+      if (carrier) {
+        carrierHint = carrier.name;
+      }
     }
 
     // Parse with AI
@@ -239,31 +271,21 @@ async function processStatementAsync(
       }
     }
 
-    // Bulk-update all matched rows in ONE query using Postgres UPDATE ... FROM (VALUES ...)
+    // Bulk-update all matched rows in a single Prisma transaction
     if (matchPairs.length > 0) {
-      const idRegex = /^[a-zA-Z0-9-]+$/;
-      if (!idRegex.test(statementId)) throw new Error(`Invalid statementId: ${statementId}`);
-      for (const { policyId } of matchPairs) {
-        if (!idRegex.test(policyId)) throw new Error(`Invalid policyId: ${policyId}`);
-      }
-
-      const valuesClauses = matchPairs
-        .map(({ rowIndex, policyId }) => `(${Number(rowIndex)}, '${policyId}')`)
-        .join(', ');
-
-      await prisma.$executeRawUnsafe(`
-        UPDATE "StatementRow" AS sr
-        SET "matchedPolicyId" = v.policy_id::text
-        FROM (VALUES ${valuesClauses}) AS v(row_index, policy_id)
-        WHERE sr."statementId" = '${statementId}'
-          AND sr."rowIndex" = v.row_index
-      `);
+      const updateOps = matchPairs.map(({ rowIndex, policyId }) =>
+        prisma.statementRow.updateMany({
+          where: { statementId, rowIndex: Number(rowIndex) },
+          data: { matchedPolicyId: policyId },
+        })
+      );
+      await prisma.$transaction(updateOps);
     }
 
     // Update statement with results
     const totalAmount =
       parsed.totalAmount ??
-      Math.round(parsed.rows.reduce((sum, r) => sum + Math.round((r.commissionAmount ?? 0) * 100), 0)) / 100;
+      Math.round(parsed.rows.reduce((sum, r) => sum + Math.round(Number(((r.commissionAmount ?? 0) * 100).toFixed(4))), 0)) / 100;
 
     await prisma.statement.update({
       where: { id: statementId },
@@ -339,8 +361,18 @@ router.post(
         return;
       }
 
-      const carrierId = (req.body.carrierId as string) || null;
-      const statementPeriod = (req.body.statementPeriod as string) || null;
+      // 4. Validate metadata fields with Zod
+      const metadataResult = uploadMetadataSchema.safeParse(req.body);
+      if (!metadataResult.success) {
+        res.status(400).json({ 
+          error: 'Validation failed', 
+          details: metadataResult.error.flatten() 
+        });
+        return;
+      }
+
+      const carrierId = metadataResult.data.carrierId || null;
+      const statementPeriod = metadataResult.data.statementPeriod || null;
 
       // Create Statement record with PENDING status
       const statement = await prisma.statement.create({
@@ -582,6 +614,7 @@ router.get('/:id/rows', requireAuth, async (req: Request, res: Response): Promis
 router.patch(
   '/:id/rows-batch',
   requireAuth,
+  validateRequest(batchUpdateStatementRowsSchema),
   async (req: Request, res: Response): Promise<void> => {
     try {
       const ctx = await getAgencyContext(req, res);
@@ -589,11 +622,6 @@ router.patch(
 
       const statementId = req.params.id as string;
       const { rowIds, data } = req.body;
-
-      if (!Array.isArray(rowIds) || rowIds.length === 0) {
-        res.status(400).json({ error: 'rowIds must be a non-empty array' });
-        return;
-      }
 
       const statement = await prisma.statement.findFirst({
         where: { id: statementId, agencyId: ctx.agencyId },
@@ -648,6 +676,7 @@ router.patch(
 router.patch(
   '/:id/rows/:rowId',
   requireAuth,
+  validateRequest(statementRowUpdateSchema),
   async (req: Request, res: Response): Promise<void> => {
     try {
       const ctx = await getAgencyContext(req, res);
@@ -727,6 +756,7 @@ router.post(
   '/:id/confirm',
   requireAuth,
   requireActivePlan,
+  validateRequest(confirmStatementSchema),
   async (req: Request, res: Response): Promise<void> => {
     try {
       const ctx = await getAgencyContext(req, res);
@@ -825,7 +855,7 @@ router.post(
           producerRules
         );
 
-        const txId = crypto.randomUUID();
+        const txId = createId();
         rowToTxMapping.push({ rowId: row.id, txId });
         
         transactionsToCreate.push({
@@ -852,57 +882,46 @@ router.post(
         totalAmount += agencyCommission;
       }
 
-      // ── Persist everything in one database transaction ────────────────────────
-      await prisma.$transaction(async (tx) => {
-        // 1. Bulk create transactions (ONE query)
-        if (transactionsToCreate.length > 0) {
-          await tx.commissionTransaction.createMany({
-            data: transactionsToCreate,
-          });
-        }
-
-        // 2. Bulk-link each StatementRow to its transactionId in ONE query
-        //    Uses a Postgres UPDATE ... FROM (VALUES ...) join pattern to
-        //    replace the previous O(n) sequential updates that caused timeouts.
-        if (rowToTxMapping.length > 0) {
-          const idRegex = /^[a-zA-Z0-9-]+$/;
-          for (const { rowId, txId } of rowToTxMapping) {
-            if (!idRegex.test(txId)) throw new Error(`Invalid txId: ${txId}`);
-          }
-
-          const valuesClauses = rowToTxMapping
-            .map(({ rowId, txId }) => `('${rowId}', '${txId}')`)
-            .join(', ');
-
-          await tx.$executeRawUnsafe(`
-            UPDATE "StatementRow" AS sr
-            SET "transactionId" = v.tx_id::text
-            FROM (VALUES ${valuesClauses}) AS v(row_id, tx_id)
-            WHERE sr.id = v.row_id::text
-          `);
-        }
-
-        // 3. Bulk-mark non-skipped rows as CONFIRMED
-        await tx.statementRow.updateMany({
-          where: { statementId, reviewStatus: { not: 'SKIPPED' } },
-          data: { reviewStatus: 'CONFIRMED' },
-        });
-
-        const skippedCount = await tx.statementRow.count({
-          where: { statementId, reviewStatus: 'SKIPPED' },
-        });
-
-        await tx.statement.update({
-          where: { id: statementId },
-          data: {
-            parseStatus: 'CONFIRMED',
-            confirmedRows: transactionsCreated,
-            skippedRows: skippedCount,
-          },
-        });
-      }, {
-        timeout: 30000 // 30s timeout for large statements
+      // ── Persist everything in one database transaction (Sequential Array) ────
+      const skippedCount = await prisma.statementRow.count({
+        where: { statementId, reviewStatus: 'SKIPPED' },
       });
+
+      const ops: any[] = [];
+      
+      // 1. Bulk create transactions (ONE query)
+      if (transactionsToCreate.length > 0) {
+        ops.push(prisma.commissionTransaction.createMany({
+          data: transactionsToCreate,
+        }));
+      }
+
+      // 2. Bulk-link each StatementRow to its transactionId using iterative updates inside the transaction
+      if (rowToTxMapping.length > 0) {
+        for (const { rowId, txId } of rowToTxMapping) {
+          ops.push(prisma.statementRow.update({
+            where: { id: rowId },
+            data: { transactionId: txId },
+          }));
+        }
+      }
+
+      // 3. Bulk-mark non-skipped rows as CONFIRMED
+      ops.push(prisma.statementRow.updateMany({
+        where: { statementId, reviewStatus: { not: 'SKIPPED' } },
+        data: { reviewStatus: 'CONFIRMED' },
+      }));
+
+      ops.push(prisma.statement.update({
+        where: { id: statementId },
+        data: {
+          parseStatus: 'CONFIRMED',
+          confirmedRows: transactionsCreated,
+          skippedRows: skippedCount,
+        },
+      }));
+
+      await prisma.$transaction(ops);
 
       // 3. Run reconciliation for each unique carrier in parallel
       let missingPaymentsFound = 0;

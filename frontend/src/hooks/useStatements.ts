@@ -82,6 +82,8 @@ export function useUpdateStatementRow(statementId: string) {
       await queryClient.cancelQueries({ queryKey: ['statementRows', statementId] });
 
       const queries = queryClient.getQueriesData({ queryKey: ['statementRows', statementId] });
+      // Deep clone to ensure we have a stable snapshot for rollback
+      const previousQueries = JSON.parse(JSON.stringify(queries));
 
       queries.forEach(([queryKey, old]: [any, any]) => {
         if (!old || !Array.isArray(old.data)) return;
@@ -126,13 +128,17 @@ export function useUpdateStatementRow(statementId: string) {
         });
       });
 
-      return {};
+      return { previousQueries };
     },
-    onError: (err: any) => {
+    onError: (err: any, variables: any, context: any) => {
       // If the mutation fails, show a toast so the user knows why it didn't change
       toast.error(err.message || 'Failed to update row');
-      // Invalidate to rollback optimistic update
-      queryClient.invalidateQueries({ queryKey: ['statementRows', statementId] });
+      // Rollback to exact previous snapshot
+      if (context?.previousQueries) {
+        context.previousQueries.forEach(([queryKey, oldData]: [any, any]) => {
+          queryClient.setQueryData(queryKey, oldData);
+        });
+      }
     },
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['statementRows', statementId] });
@@ -151,6 +157,8 @@ export function useBatchUpdateStatementRows(statementId: string) {
       const rowIdSet = new Set(rowIds);
 
       const queries = queryClient.getQueriesData({ queryKey: ['statementRows', statementId] });
+      // Deep clone to ensure we have a stable snapshot for rollback
+      const previousQueries = JSON.parse(JSON.stringify(queries));
 
       queries.forEach(([queryKey, old]: [any, any]) => {
         if (!old || !Array.isArray(old.data)) return;
@@ -193,11 +201,15 @@ export function useBatchUpdateStatementRows(statementId: string) {
         });
       });
 
-      return {};
+      return { previousQueries };
     },
-    onError: (err: any) => {
+    onError: (err: any, variables: any, context: any) => {
       toast.error(err.message || 'Failed to update rows');
-      queryClient.invalidateQueries({ queryKey: ['statementRows', statementId] });
+      if (context?.previousQueries) {
+        context.previousQueries.forEach(([queryKey, oldData]: [any, any]) => {
+          queryClient.setQueryData(queryKey, oldData);
+        });
+      }
     },
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['statementRows', statementId] });
@@ -214,6 +226,8 @@ export function useConfirmStatement() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['statements'] });
       queryClient.invalidateQueries({ queryKey: ['transactions'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      queryClient.invalidateQueries({ queryKey: ['missing-payments'] });
     },
   });
 }

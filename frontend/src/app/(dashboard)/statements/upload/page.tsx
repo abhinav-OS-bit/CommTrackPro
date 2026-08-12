@@ -10,8 +10,7 @@ import { UploadDropzone } from '@/components/statements/UploadDropzone';
 import { ParseProgress } from '@/components/statements/ParseProgress';
 import { ReviewTable } from '@/components/statements/ReviewTable';
 import { useCarriers } from '@/hooks/useCarriers';
-import { useConfirmStatement } from '@/hooks/useStatements';
-import { uploadStatement } from '@/lib/api';
+import { useConfirmStatement, useUploadStatement } from '@/hooks/useStatements';
 import type { Statement } from '@/lib/api';
 
 type UploadState = 'upload' | 'processing' | 'review' | 'error';
@@ -20,6 +19,7 @@ export default function StatementUploadPage() {
   const router = useRouter();
   const { data: carriers } = useCarriers();
   const confirm = useConfirmStatement();
+  const upload = useUploadStatement();
 
   const [state, setState] = useState<UploadState>('upload');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -44,7 +44,7 @@ export default function StatementUploadPage() {
       if (carrierId) formData.append('carrierId', carrierId);
       if (statementPeriod) formData.append('statementPeriod', statementPeriod);
 
-      const result = await uploadStatement(formData);
+      const result = await upload.mutateAsync(formData);
       setStatementId(result.statementId);
       setState('processing');
     } catch (err: any) {

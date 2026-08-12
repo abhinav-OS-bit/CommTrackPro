@@ -47,7 +47,8 @@ export function clearAuthCache() {
 
 async function apiFetch<T>(
   path: string,
-  options: RequestInit = {}
+  options: RequestInit = {},
+  isRetry = false
 ): Promise<T> {
   const headers = await getAuthHeaders();
   const res = await fetch(`${API_URL}${path}`, {
@@ -61,8 +62,13 @@ async function apiFetch<T>(
   if (!res.ok) {
     if (res.status === 401 && typeof window !== 'undefined') {
       clearAuthCache();
+      if (!isRetry) {
+        // Retry once to let Supabase auto-refresh the token
+        return apiFetch<T>(path, options, true);
+      }
       const supabase = createClient();
       supabase.auth.signOut().catch(() => {});
+      window.location.href = '/?auth=login';
     }
 
     const body = await res.json().catch(() => ({ error: res.statusText }));

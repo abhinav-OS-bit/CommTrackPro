@@ -94,12 +94,10 @@ export async function requireAuth(
   }
 
   if (!payload) {
+    try {
       const { data, error } = await supabase.auth.getUser(token);
-      
       if (error || !data.user) {
-        console.error('[requireAuth] Invalid token from Supabase API:', error?.message);
-        res.status(401).json({ error: 'Invalid token' });
-        return;
+        throw new Error(error?.message || 'Invalid token');
       }
       
       payload = {
@@ -114,7 +112,11 @@ export async function requireAuth(
           console.error('[requireAuth] Redis set token error:', err);
         });
       }
-
+    } catch (err: any) {
+      console.error('[requireAuth] Invalid token:', err.message);
+      res.status(401).json({ error: 'Invalid token' });
+      return;
+    }
   }
 
   req.user = {

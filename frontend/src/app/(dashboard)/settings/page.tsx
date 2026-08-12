@@ -1,15 +1,14 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
-  getTeam,
-  inviteTeamMember,
-  updateTeamMemberRole,
-  removeTeamMember,
-  getMe,
-  updateProfile,
-} from '@/lib/api';
+  useUser,
+  useTeam,
+  useUpdateProfile,
+  useInviteTeamMember,
+  useUpdateTeamMemberRole,
+  useRemoveTeamMember,
+} from '@/hooks/useUser';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -55,21 +54,13 @@ const ROLE_CONFIG: Record<string, { label: string; icon: any; color: string }> =
 };
 
 export default function SettingsPage() {
-  const queryClient = useQueryClient();
   const [inviteOpen, setInviteOpen] = useState(false);
   const [inviteName, setInviteName] = useState('');
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteRole, setInviteRole] = useState<'ADMIN' | 'PRODUCER' | 'VIEWER'>('VIEWER');
 
-  const { data: team, isLoading: teamLoading } = useQuery({
-    queryKey: ['team'],
-    queryFn: getTeam,
-  });
-
-  const { data: me, isLoading: meLoading } = useQuery({
-    queryKey: ['me'],
-    queryFn: getMe,
-  });
+  const { data: team, isLoading: teamLoading } = useTeam();
+  const { data: me, isLoading: meLoading } = useUser();
 
   const [name, setName] = useState('');
   const [notificationPrefs, setNotificationPrefs] = useState({
@@ -87,55 +78,10 @@ export default function SettingsPage() {
     }
   }, [me]);
 
-  const profileMutation = useMutation({
-    mutationFn: updateProfile,
-    onSuccess: (data) => {
-      queryClient.setQueryData(['me'], data);
-      toast.success('Profile updated');
-    },
-    onError: (err: any) => toast.error(err.message),
-  });
-
-  const prefsMutation = useMutation({
-    mutationFn: (prefs: any) => updateProfile({ notificationPrefs: prefs }),
-    onSuccess: (data) => {
-      queryClient.setQueryData(['me'], data);
-      toast.success('Preferences updated');
-    },
-    onError: (err: any) => toast.error(err.message),
-  });
-
-  const inviteMutation = useMutation({
-    mutationFn: inviteTeamMember,
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['team'] });
-      setInviteOpen(false);
-      setInviteName('');
-      setInviteEmail('');
-      setInviteRole('VIEWER');
-      toast.success('Team member invited');
-    },
-    onError: (err: any) => toast.error(err.message),
-  });
-
-  const roleMutation = useMutation({
-    mutationFn: ({ userId, role }: { userId: string; role: 'ADMIN' | 'PRODUCER' | 'VIEWER' }) =>
-      updateTeamMemberRole(userId, role),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['team'] });
-      toast.success('Role updated');
-    },
-    onError: (err: any) => toast.error(err.message),
-  });
-
-  const removeMutation = useMutation({
-    mutationFn: removeTeamMember,
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['team'] });
-      toast.success('Team member removed');
-    },
-    onError: (err: any) => toast.error(err.message),
-  });
+  const profileMutation = useUpdateProfile();
+  const inviteMutation = useInviteTeamMember();
+  const roleMutation = useUpdateTeamMemberRole();
+  const removeMutation = useRemoveTeamMember();
 
   return (
     <div className="space-y-6 max-w-4xl">
@@ -211,7 +157,10 @@ export default function SettingsPage() {
                 />
               </div>
               <Button
-                onClick={() => profileMutation.mutate({ name })}
+                onClick={() => profileMutation.mutate({ name }, {
+                  onSuccess: () => toast.success('Profile updated'),
+                  onError: (err: any) => toast.error(err.message),
+                })}
                 disabled={profileMutation.isPending || !name}
               >
                 {profileMutation.isPending && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
@@ -233,7 +182,10 @@ export default function SettingsPage() {
                   onChange={(e) => {
                     const next = { ...notificationPrefs, weeklySummary: e.target.checked };
                     setNotificationPrefs(next);
-                    prefsMutation.mutate(next);
+                    profileMutation.mutate({ notificationPrefs: next }, {
+                      onSuccess: () => toast.success('Preferences updated'),
+                      onError: (err: any) => toast.error(err.message),
+                    });
                   }}
                   className="h-4 w-4 rounded border-gray-300"
                 />
@@ -249,7 +201,10 @@ export default function SettingsPage() {
                   onChange={(e) => {
                     const next = { ...notificationPrefs, renewalAlerts: e.target.checked };
                     setNotificationPrefs(next);
-                    prefsMutation.mutate(next);
+                    profileMutation.mutate({ notificationPrefs: next }, {
+                      onSuccess: () => toast.success('Preferences updated'),
+                      onError: (err: any) => toast.error(err.message),
+                    });
                   }}
                   className="h-4 w-4 rounded border-gray-300"
                 />
@@ -265,7 +220,10 @@ export default function SettingsPage() {
                   onChange={(e) => {
                     const next = { ...notificationPrefs, paymentAlerts: e.target.checked };
                     setNotificationPrefs(next);
-                    prefsMutation.mutate(next);
+                    profileMutation.mutate({ notificationPrefs: next }, {
+                      onSuccess: () => toast.success('Preferences updated'),
+                      onError: (err: any) => toast.error(err.message),
+                    });
                   }}
                   className="h-4 w-4 rounded border-gray-300"
                 />
@@ -346,11 +304,23 @@ export default function SettingsPage() {
                     </Button>
                     <Button
                       onClick={() =>
-                        inviteMutation.mutate({
-                          name: inviteName,
-                          email: inviteEmail,
-                          role: inviteRole,
-                        })
+                        inviteMutation.mutate(
+                          {
+                            name: inviteName,
+                            email: inviteEmail,
+                            role: inviteRole,
+                          },
+                          {
+                            onSuccess: () => {
+                              setInviteOpen(false);
+                              setInviteName('');
+                              setInviteEmail('');
+                              setInviteRole('VIEWER');
+                              toast.success('Team member invited');
+                            },
+                            onError: (err: any) => toast.error(err.message),
+                          }
+                        )
                       }
                       disabled={!inviteName || !inviteEmail || inviteMutation.isPending}
                     >
@@ -419,10 +389,16 @@ export default function SettingsPage() {
                           <Select
                             value={member.role}
                             onValueChange={(v) =>
-                              roleMutation.mutate({
-                                userId: member.id,
-                                role: v as any,
-                              })
+                              roleMutation.mutate(
+                                {
+                                  userId: member.id,
+                                  role: v as any,
+                                },
+                                {
+                                  onSuccess: () => toast.success('Role updated'),
+                                  onError: (err: any) => toast.error(err.message),
+                                }
+                              )
                             }
                           >
                             <SelectTrigger className="w-[130px] h-8 text-xs">
@@ -443,7 +419,10 @@ export default function SettingsPage() {
                             className="h-8 w-8 text-slate-400 hover:text-red-600"
                             onClick={() => {
                               if (window.confirm(`Remove ${member.name} from your team?`)) {
-                                removeMutation.mutate(member.id);
+                                removeMutation.mutate(member.id, {
+                                  onSuccess: () => toast.success('Team member removed'),
+                                  onError: (err: any) => toast.error(err.message),
+                                });
                               }
                             }}
                           >

@@ -5,8 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { createOnboarding } from '@/lib/api';
-import { useUser } from '@/hooks/useUser';
+import { useUser, useCreateOnboarding } from '@/hooks/useUser';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -26,6 +25,7 @@ type OnboardingForm = z.infer<typeof onboardingSchema>;
 function OnboardingFormContent() {
   const router = useRouter();
   const { data: user, isLoading: isUserLoading } = useUser();
+  const createOnboardingMutation = useCreateOnboarding();
   const [error, setError] = useState<string | null>(null);
 
   // If user already exists, skip onboarding and go to dashboard
@@ -46,7 +46,7 @@ function OnboardingFormContent() {
   const onSubmit = async (data: OnboardingForm) => {
     setError(null);
     try {
-      await createOnboarding(data);
+      await createOnboardingMutation.mutateAsync(data);
       toast.success('Account set up successfully!');
       router.push('/dashboard');
       router.refresh();

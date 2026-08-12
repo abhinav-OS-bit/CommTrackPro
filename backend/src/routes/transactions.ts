@@ -4,8 +4,16 @@ import prisma from '../lib/prisma';
 import { getAgencyContext } from '../utils/get-agency';
 import { calculateSplit } from '../lib/reconciliation/splits';
 import { transactionsToCSV, transactionsToExcel } from '../utils/export';
+import { z } from 'zod';
+import { validateRequest } from '../middleware/validate';
 
 const router = Router();
+
+// ─── Zod Schemas ─────────────────────────────────────────────────────────────
+const updateTransactionSchema = z.object({
+  notes: z.string().optional(),
+  producerId: z.string().nullable().optional(),
+});
 
 // ─── GET /api/transactions ───────────────────────────────────────────────────
 
@@ -242,7 +250,7 @@ router.get('/:id', requireAuth, async (req: Request, res: Response): Promise<voi
 
 // ─── PATCH /api/transactions/:id ─────────────────────────────────────────────
 
-router.patch('/:id', requireAuth, async (req: Request, res: Response): Promise<void> => {
+router.patch('/:id', requireAuth, validateRequest(updateTransactionSchema), async (req: Request, res: Response): Promise<void> => {
   try {
     const ctx = await getAgencyContext(req, res);
     if (!ctx) return;
@@ -277,9 +285,13 @@ router.patch('/:id', requireAuth, async (req: Request, res: Response): Promise<v
       updateData.agencyNet = agencyNet;
     }
 
-    const updated = await prisma.commissionTransaction.update({
-      where: { id: req.params.id as string },
+    await prisma.commissionTransaction.updateMany({
+      where: { id: req.params.id as string, agencyId: ctx.agencyId },
       data: updateData,
+    });
+
+    const updated = await prisma.commissionTransaction.findFirst({
+      where: { id: req.params.id as string, agencyId: ctx.agencyId },
       include: {
         carrier: { select: { id: true, name: true } },
         producer: { select: { id: true, name: true } },

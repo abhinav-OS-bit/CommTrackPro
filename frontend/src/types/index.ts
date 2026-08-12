@@ -33,6 +33,7 @@ export type PaymentType =
 export type MissingReason =
   | 'NO_PAYMENT_RECEIVED'
   | 'UNDERPAYMENT'
+  | 'OVERPAYMENT'
   | 'LATE_PAYMENT'
   | 'CHARGEBACK_WITHOUT_NOTICE';
 export type MissingStatus =

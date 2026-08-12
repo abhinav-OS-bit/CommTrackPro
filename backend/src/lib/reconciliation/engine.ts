@@ -1,3 +1,4 @@
+import { MissingReason, Prisma } from '@prisma/client';
 import prisma from '../prisma';
 import { sendMissingPaymentDetected } from '../email';
 import { calculatePolicyYear } from '../policyYear';
@@ -13,17 +14,26 @@ export async function runReconciliation(
   carrierId: string,
   statementPeriod: string // YYYY-MM
 ): Promise<{ created: number; updated: number }> {
-  // Step 1: Get all ACTIVE policies for this carrier
+  // Step 1: Get all transactions for this carrier + period
+  const transactions = await prisma.commissionTransaction.findMany({
+    where: { agencyId, carrierId, statementPeriod },
+  });
+
+  const transactionPolicyIds = Array.from(new Set(transactions.map((tx) => tx.policyId).filter(Boolean))) as string[];
+
+  // Step 2: Get all ACTIVE policies OR policies that have transactions this period
   const activePolicies = await prisma.policy.findMany({
-    where: { agencyId, carrierId, status: 'ACTIVE' },
+    where: { 
+      agencyId, 
+      carrierId, 
+      OR: [
+        { status: 'ACTIVE' },
+        { id: { in: transactionPolicyIds } }
+      ]
+    },
     include: {
       carrier: { include: { schedules: true } },
     },
-  });
-
-  // Step 2: Get all transactions for this carrier + period
-  const transactions = await prisma.commissionTransaction.findMany({
-    where: { agencyId, carrierId, statementPeriod },
   });
 
   // Build lookup: policyId → list of transactions
@@ -56,40 +66,48 @@ export async function runReconciliation(
     if (expectedAmount === null) continue; // no matching schedule
 
     const actualAmount = nonChargeback.reduce(
-      (sum, tx) => sum + Number(tx.agencyCommission),
-      0
+      (sum, tx) => sum.plus(new Prisma.Decimal(tx.agencyCommission)),
+      new Prisma.Decimal(0)
     );
 
-    const variance = Number(expectedAmount) - actualAmount;
+    // Fix floating point precision drift by using Decimal arithmetic
+    const variance = expectedAmount.minus(actualAmount);
     const existing = missingPaymentMap.get(policy.id);
 
     // Case A: Variance is negligible (<= $1)
-    if (variance <= 1) {
-      if (existing && existing.status === 'OPEN') {
-        updates.push(
-          prisma.missingPayment.update({
-            where: { id: existing.id },
-            data: {
-              actualAmount,
-              variance: 0,
-              status: 'RESOLVED_PAID',
-              resolvedAt: new Date(),
-            },
-          })
-        );
-        updated++;
+    if (variance.abs().lessThanOrEqualTo(1)) {
+      if (existing) {
+        const data: any = { actualAmount, variance: new Prisma.Decimal(0) };
+        if (existing.status === 'OPEN') {
+          data.status = 'RESOLVED_PAID';
+          data.resolvedAt = new Date();
+        }
+
+        if (
+          !new Prisma.Decimal(existing.actualAmount).equals(actualAmount) || 
+          !new Prisma.Decimal(existing.variance).equals(0) ||
+          existing.status === 'OPEN'
+        ) {
+          updates.push(
+            prisma.missingPayment.update({
+              where: { id: existing.id },
+              data,
+            })
+          );
+          updated++;
+        }
       }
       continue;
     }
 
     // Case B: Missing payment or underpayment detected
-    const reason = actualAmount === 0 ? 'NO_PAYMENT_RECEIVED' : 'UNDERPAYMENT';
+    const reason = actualAmount.equals(0) ? MissingReason.NO_PAYMENT_RECEIVED : (variance.isNegative() ? MissingReason.OVERPAYMENT : MissingReason.UNDERPAYMENT);
 
     if (existing) {
       // Only update if something changed
       if (
-        Number(existing.expectedAmount) !== expectedAmount ||
-        Number(existing.actualAmount) !== actualAmount ||
+        !new Prisma.Decimal(existing.expectedAmount).equals(expectedAmount) ||
+        !new Prisma.Decimal(existing.actualAmount).equals(actualAmount) ||
         existing.reason !== reason
       ) {
         updates.push(
@@ -118,10 +136,21 @@ export async function runReconciliation(
 
   // Step 5: Execute all updates and creates in a single transaction (or batches)
   if (creates.length > 0) {
-    await prisma.missingPayment.createMany({ data: creates });
+    let createdSuccessfully = true;
+    try {
+      await prisma.missingPayment.createMany({ data: creates });
+    } catch (err: any) {
+      if (err.code === 'P2002') {
+        console.warn(`[Reconciliation] Concurrent run detected for period ${statementPeriod} (P2002). Skipping creates.`);
+        createdSuccessfully = false;
+      } else {
+        throw err;
+      }
+    }
     
     // Fire off emails for newly detected missing payments (fire-and-forget)
-    const admins = await prisma.user.findMany({ where: { agencyId, role: 'ADMIN' } });
+    if (createdSuccessfully) {
+      const admins = await prisma.user.findMany({ where: { agencyId, role: 'ADMIN' } });
     if (admins.length > 0) {
       const activePoliciesMap = new Map(activePolicies.map(p => [p.id, p]));
       Promise.all(creates.map(async (c) => {
@@ -142,6 +171,7 @@ export async function runReconciliation(
         }
       })).catch((err) => console.error('[Reconciliation] Email sending error:', err));
     }
+    } // Closes if (createdSuccessfully)
   }
 
   if (updates.length > 0) {
@@ -160,7 +190,7 @@ export async function runReconciliation(
  * Calculate expected monthly commission for a policy based on its carrier's
  * commission schedule.
  */
-function calculateExpectedCommission(policy: any): number | null {
+function calculateExpectedCommission(policy: any): Prisma.Decimal | null {
   const schedules = policy.carrier.schedules as any[];
   if (!schedules.length) return null;
 
@@ -179,11 +209,11 @@ function calculateExpectedCommission(policy: any): number | null {
 
   if (schedule.rateType === 'PERCENTAGE') {
     // Monthly expected = (annualPremium / 12) × (rate / 100)
-    return (
-      (Number(policy.annualPremium) / 12) * (Number(schedule.rateValue) / 100)
-    );
+    const annualPremium = new Prisma.Decimal(policy.annualPremium);
+    const rateValue = new Prisma.Decimal(schedule.rateValue);
+    return annualPremium.dividedBy(12).times(rateValue.dividedBy(100));
   } else {
     // FLAT
-    return Number(schedule.rateValue);
+    return new Prisma.Decimal(schedule.rateValue);
   }
 }

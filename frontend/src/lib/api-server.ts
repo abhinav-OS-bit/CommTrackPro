@@ -12,8 +12,8 @@ export async function getMeServer() {
     headers: {
       'Authorization': `Bearer ${session.access_token}`,
     },
-    // Allow Next.js to cache this for 60 seconds (was 'no-store' which always hit backend)
-    next: { revalidate: 60 },
+    // Use no-store to prevent caching authenticated data across tenants
+    cache: 'no-store',
   });
 
   if (!res.ok) return null;
@@ -30,7 +30,7 @@ export async function getDashboardServer() {
     headers: {
       'Authorization': `Bearer ${session.access_token}`,
     },
-    next: { revalidate: 60 },
+    cache: 'no-store',
   });
 
   if (!res.ok) return null;
@@ -47,7 +47,7 @@ export async function getCarriersServer() {
     headers: {
       'Authorization': `Bearer ${session.access_token}`,
     },
-    next: { revalidate: 60 },
+    cache: 'no-store',
   });
 
   if (!res.ok) return [];

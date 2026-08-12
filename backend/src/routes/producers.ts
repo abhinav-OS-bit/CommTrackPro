@@ -233,19 +233,10 @@ router.patch('/:id', requireAuth, requireRole('ADMIN'), validateRequest(updatePr
     if (!ctx) return;
 
     const producerId = req.params.id as string;
-
-    const existing = await prisma.producer.findFirst({
-      where: { id: producerId, agencyId: ctx.agencyId },
-    });
-    if (!existing) {
-      res.status(404).json({ error: 'Not found' });
-      return;
-    }
-
     const { name, email, npn, phone, isActive } = req.body;
 
-    const producer = await prisma.producer.update({
-      where: { id: producerId },
+    const result = await prisma.producer.updateMany({
+      where: { id: producerId, agencyId: ctx.agencyId },
       data: {
         ...(name !== undefined && { name: name.trim() }),
         ...(email !== undefined && { email: email?.trim() || null }),
@@ -255,6 +246,12 @@ router.patch('/:id', requireAuth, requireRole('ADMIN'), validateRequest(updatePr
       },
     });
 
+    if (result.count === 0) {
+      res.status(404).json({ error: 'Not found' });
+      return;
+    }
+
+    const producer = await prisma.producer.findFirst({ where: { id: producerId, agencyId: ctx.agencyId } });
     res.json(producer);
   } catch (err) {
     console.error('[PATCH /api/producers/:id]', err);
@@ -270,18 +267,15 @@ router.delete('/:id', requireAuth, requireRole('ADMIN'), async (req: Request, re
 
     const producerId = req.params.id as string;
 
-    const existing = await prisma.producer.findFirst({
+    const result = await prisma.producer.updateMany({
       where: { id: producerId, agencyId: ctx.agencyId },
+      data: { isActive: false },
     });
-    if (!existing) {
+
+    if (result.count === 0) {
       res.status(404).json({ error: 'Not found' });
       return;
     }
-
-    await prisma.producer.update({
-      where: { id: producerId },
-      data: { isActive: false },
-    });
 
     res.json({ success: true });
   } catch (err) {
@@ -330,6 +324,17 @@ router.post(
       }
 
       const { carrierId, policyId, splitType, splitValue, priority } = req.body;
+
+      // Quick fix: verify foreign keys belong to the agency
+      if (carrierId) {
+        const carrier = await prisma.carrier.findFirst({ where: { id: carrierId, agencyId: ctx.agencyId } });
+        if (!carrier) return res.status(404).json({ error: 'Carrier not found' }) as any;
+      }
+
+      if (policyId) {
+        const policy = await prisma.policy.findFirst({ where: { id: policyId, agencyId: ctx.agencyId } });
+        if (!policy) return res.status(404).json({ error: 'Policy not found' }) as any;
+      }
 
       const rule = await prisma.splitRule.create({
         data: {

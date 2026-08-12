@@ -7,7 +7,7 @@ export function useDashboard() {
   return useQuery({
     queryKey: ['dashboard'],
     queryFn: getDashboard,
-    staleTime: 2 * 60 * 1000, // 2 minutes
+    staleTime: 30 * 1000, // 30 seconds
     refetchInterval: 5 * 60 * 1000, // refetch every 5 minutes
     placeholderData: (prev: any) => prev,
   });

@@ -26,7 +26,7 @@ router.post(
       const digest = Buffer.from(hmac.update(req.body).digest('hex'), 'utf8');
       const signature = Buffer.from(req.get('X-Signature') || '', 'utf8');
 
-      if (!crypto.timingSafeEqual(digest, signature)) {
+      if (digest.length !== signature.length || !crypto.timingSafeEqual(digest, signature)) {
         res.status(403).json({ error: 'Invalid signature' });
         return;
       }
@@ -49,11 +49,35 @@ router.post(
       switch (eventName) {
         case 'subscription_created':
         case 'subscription_updated': {
-          const status = attributes.status; // active, past_due, unpaid, cancelled, expired, etc.
-          const variantId = String(attributes.variant_id);
-          const customerId = String(attributes.customer_id);
           const subscriptionId = String(payload.data.id);
-          const endsAt = attributes.ends_at ? new Date(attributes.ends_at) : null;
+          
+          let status = attributes.status; // active, past_due, unpaid, cancelled, expired, etc.
+          let variantId = String(attributes.variant_id);
+          let customerId = String(attributes.customer_id);
+          let endsAt = attributes.ends_at ? new Date(attributes.ends_at) : null;
+
+          // Fetch the absolutely latest state from the API to avoid out-of-order webhook race conditions
+          try {
+            const apiRes = await fetch(`https://api.lemonsqueezy.com/v1/subscriptions/${subscriptionId}`, {
+              headers: {
+                'Accept': 'application/vnd.api+json',
+                'Content-Type': 'application/vnd.api+json',
+                'Authorization': `Bearer ${env.LEMON_SQUEEZY_API_KEY}`
+              }
+            });
+            if (apiRes.ok) {
+              const subData = await apiRes.json() as any;
+              const attrs = subData.data.attributes;
+              status = attrs.status;
+              variantId = String(attrs.variant_id);
+              customerId = String(attrs.customer_id);
+              endsAt = attrs.ends_at ? new Date(attrs.ends_at) : null;
+            } else {
+              console.warn(`[Lemon Squeezy Webhook] Failed to fetch latest subscription data for ${subscriptionId}. Using payload data.`);
+            }
+          } catch (err) {
+            console.error(`[Lemon Squeezy Webhook] Error fetching subscription ${subscriptionId}:`, err);
+          }
           
           let planTier: PlanTier = 'TRIAL';
           if (variantId === env.LS_VARIANT_SOLO) planTier = 'SOLO';
@@ -81,13 +105,22 @@ router.post(
 
         case 'subscription_cancelled':
         case 'subscription_expired': {
-          await prisma.agency.update({
+          const subscriptionId = String(payload.data.id);
+          const agency = await prisma.agency.findUnique({
             where: { id: agencyId },
-            data: {
-              planTier: 'TRIAL',
-              isActive: false,
-            },
+            select: { lemonSqueezySubId: true },
           });
+
+          // Only downgrade if the cancelled subscription is currently active for the agency
+          if (agency && agency.lemonSqueezySubId === subscriptionId) {
+            await prisma.agency.update({
+              where: { id: agencyId },
+              data: {
+                planTier: 'TRIAL',
+                isActive: false,
+              },
+            });
+          }
           break;
         }
 

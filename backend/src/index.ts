@@ -7,7 +7,7 @@ global.DOMMatrix = DOMMatrix
 import express from 'express';
 import cors from 'cors';
 import morgan from 'morgan';
-import rateLimit from 'express-rate-limit';
+import { apiRateLimiter } from './middleware/rateLimiter';
 import apiRouter from './routes';
 import webhooksRouter from './routes/webhooks';
 
@@ -33,16 +33,9 @@ app.use(
 // We need raw body for webhooks BEFORE express.json()
 app.use('/api/webhooks', webhooksRouter);
 
-// ─── Global Rate Limiter ─────────────────────────────────────────────────────
-// Prevents DDoS / abuse across all routes: 1000 requests per 15 minutes per IP
-const globalLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 1000,
-  standardHeaders: true,  // Return rate limit info in `RateLimit-*` headers
-  legacyHeaders: false,
-  message: { error: 'Too many requests, please try again later.' },
-});
-app.use(globalLimiter);
+// ─── Global Rate Limiter (Upstash Redis) ─────────────────────────────────────
+// Prevents DDoS / abuse across all routes using Redis to share state across serverless instances.
+app.use(apiRateLimiter);
 
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true }));

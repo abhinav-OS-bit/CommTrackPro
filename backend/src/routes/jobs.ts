@@ -63,7 +63,12 @@ router.get('/check-renewals', async (req: Request, res: Response): Promise<void>
         }
       }
     }
-    await Promise.allSettled(emailPromises); // allSettled so one failure doesn't abort the rest
+    const results = await Promise.allSettled(emailPromises); // allSettled so one failure doesn't abort the rest
+    for (const result of results) {
+      if (result.status === 'rejected') {
+        console.error('[Job: check-renewals] Email failed:', result.reason);
+      }
+    }
 
     res.json({ processed: policiesToRemind.length, emailsSent: emailPromises.length });
   } catch (err) {
@@ -91,48 +96,56 @@ router.get('/weekly-summary', async (req: Request, res: Response): Promise<void>
       },
     });
 
-    // Fan out the per-agency DB queries in parallel (one Promise.all per agency
-    // would still be N agencies × 3 queries; fan-out means all fire at once).
-    const agencyStats = await Promise.all(
-      agencies.map((agency) =>
-        Promise.all([
-          prisma.commissionTransaction.aggregate({
-            where: { agencyId: agency.id, transactionDate: { gte: oneWeekAgo } },
-            _sum: { agencyCommission: true },
-          }),
-          prisma.missingPayment.aggregate({
-            where: { agencyId: agency.id, createdAt: { gte: oneWeekAgo } },
-            _sum: { variance: true },
-            _count: { _all: true },
-          }),
-          prisma.policy.count({
-            where: { agencyId: agency.id, createdAt: { gte: oneWeekAgo } },
-          }),
-        ])
-      )
-    );
-
-    // Build all email sends and fan them out too
     const emailPromises: Promise<void>[] = [];
-    for (let i = 0; i < agencies.length; i++) {
-      const agency = agencies[i];
-      const [commissions, missing, newPolicies] = agencyStats[i];
+    const BATCH_SIZE = 20;
 
-      const stats = {
-        totalCommissions: Number(commissions._sum.agencyCommission ?? 0),
-        missingCount: missing._count._all,
-        missingTotal: Number(missing._sum.variance ?? 0),
-        newPolicies,
-      };
+    for (let i = 0; i < agencies.length; i += BATCH_SIZE) {
+      const batchAgencies = agencies.slice(i, i + BATCH_SIZE);
+      
+      const batchStats = await Promise.all(
+        batchAgencies.map((agency) =>
+          Promise.all([
+            prisma.commissionTransaction.aggregate({
+              where: { agencyId: agency.id, transactionDate: { gte: oneWeekAgo } },
+              _sum: { agencyCommission: true },
+            }),
+            prisma.missingPayment.aggregate({
+              where: { agencyId: agency.id, createdAt: { gte: oneWeekAgo } },
+              _sum: { variance: true },
+              _count: { _all: true },
+            }),
+            prisma.policy.count({
+              where: { agencyId: agency.id, createdAt: { gte: oneWeekAgo } },
+            }),
+          ])
+        )
+      );
 
-      for (const admin of agency.users) {
-        const prefs = admin.notificationPrefs as any;
-        if (!prefs || prefs.weeklySummary !== false) {
-          emailPromises.push(sendWeeklySummary(admin.email, stats));
+      for (let j = 0; j < batchAgencies.length; j++) {
+        const agency = batchAgencies[j];
+        const [commissions, missing, newPolicies] = batchStats[j];
+
+        const stats = {
+          totalCommissions: Number(commissions._sum.agencyCommission ?? 0),
+          missingCount: missing._count._all,
+          missingTotal: Number(missing._sum.variance ?? 0),
+          newPolicies,
+        };
+
+        for (const admin of agency.users) {
+          const prefs = admin.notificationPrefs as any;
+          if (!prefs || prefs.weeklySummary !== false) {
+            emailPromises.push(sendWeeklySummary(admin.email, stats));
+          }
         }
       }
     }
-    await Promise.allSettled(emailPromises);
+    const results = await Promise.allSettled(emailPromises);
+    for (const result of results) {
+      if (result.status === 'rejected') {
+        console.error('[Job: weekly-summary] Email failed:', result.reason);
+      }
+    }
 
     res.json({ agenciesProcessed: agencies.length, emailsSent: emailPromises.length });
   } catch (err) {
@@ -151,41 +164,55 @@ router.get('/update-policy-years', async (req: Request, res: Response): Promise<
   if (!verifyCronSecret(req, res)) return;
 
   try {
-    const activePolicies = await prisma.policy.findMany({
-      where: { status: 'ACTIVE' },
-      select: { id: true, effectiveDate: true, policyYear: true },
-    });
-
-    const now = new Date();
     let updatedCount = 0;
+    let processedCount = 0;
+    const now = new Date();
+    
+    let cursor: string | undefined = undefined;
+    const pageSize = 500;
 
-    const updates: any[] = [];
+    while (true) {
+      const activePolicies: any[] = await prisma.policy.findMany({
+        where: { status: 'ACTIVE' },
+        select: { id: true, effectiveDate: true, policyYear: true },
+        take: pageSize,
+        ...(cursor && { skip: 1, cursor: { id: cursor } }),
+        orderBy: { id: 'asc' },
+      });
 
-    for (const policy of activePolicies) {
-      const effectiveDate = new Date(policy.effectiveDate);
-      const monthsSince =
-        (now.getFullYear() - effectiveDate.getFullYear()) * 12 +
-        (now.getMonth() - effectiveDate.getMonth());
-      const calculatedYear = monthsSince < 12 ? 1 : Math.floor(monthsSince / 12) + 1;
+      if (activePolicies.length === 0) break;
+      
+      processedCount += activePolicies.length;
+      cursor = activePolicies[activePolicies.length - 1].id;
 
-      if (calculatedYear !== policy.policyYear && calculatedYear > 0) {
-        updates.push(
-          prisma.policy.update({
-            where: { id: policy.id },
-            data: { policyYear: calculatedYear },
-          })
-        );
-        updatedCount++;
+      const updates: any[] = [];
+      for (const policy of activePolicies) {
+        const effectiveDate = new Date(policy.effectiveDate);
+        const monthsSince =
+          (now.getFullYear() - effectiveDate.getFullYear()) * 12 +
+          (now.getMonth() - effectiveDate.getMonth());
+        const calculatedYear = monthsSince < 12 ? 1 : Math.floor(monthsSince / 12) + 1;
+
+        if (calculatedYear !== policy.policyYear && calculatedYear > 0) {
+          updates.push(
+            prisma.policy.update({
+              where: { id: policy.id },
+              data: { policyYear: calculatedYear },
+            })
+          );
+          updatedCount++;
+        }
+      }
+
+      if (updates.length > 0) {
+        const batchSize = 100;
+        for (let i = 0; i < updates.length; i += batchSize) {
+          await prisma.$transaction(updates.slice(i, i + batchSize));
+        }
       }
     }
 
-    // Batch update
-    const batchSize = 100;
-    for (let i = 0; i < updates.length; i += batchSize) {
-      await prisma.$transaction(updates.slice(i, i + batchSize));
-    }
-
-    res.json({ processed: activePolicies.length, updated: updatedCount });
+    res.json({ processed: processedCount, updated: updatedCount });
   } catch (err) {
     console.error('[Job: update-policy-years] Failed', err);
     res.status(500).json({ error: 'Internal server error' });

@@ -350,11 +350,13 @@ model MissingPayment {
   @@index([carrierId])
   @@index([policyId])
   @@index([agencyId, carrierId, statementPeriod])  // reconciliation: existing missing-payment lookup
+  @@unique([policyId, statementPeriod])
 }
 
 enum MissingReason {
   NO_PAYMENT_RECEIVED
   UNDERPAYMENT
+  OVERPAYMENT
   LATE_PAYMENT
   CHARGEBACK_WITHOUT_NOTICE
 }
