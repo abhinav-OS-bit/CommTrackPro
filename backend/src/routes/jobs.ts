@@ -1,4 +1,5 @@
 import { Router, Request, Response } from 'express';
+import { Redis } from '@upstash/redis';
 import prisma from '../lib/prisma';
 import { sendRenewalReminder, sendWeeklySummary } from '../lib/email';
 
@@ -215,6 +216,33 @@ router.get('/update-policy-years', async (req: Request, res: Response): Promise<
     res.json({ processed: processedCount, updated: updatedCount });
   } catch (err) {
     console.error('[Job: update-policy-years] Failed', err);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+/**
+ * GET /api/jobs/keep-alive
+ * Intended to be called by a cron service to keep free-tier databases (Supabase/Redis) alive.
+ */
+router.get('/keep-alive', async (req: Request, res: Response): Promise<void> => {
+  if (!verifyCronSecret(req, res)) return;
+
+  try {
+    // 1. Ping PostgreSQL (Supabase)
+    await prisma.$queryRaw`SELECT 1`;
+    
+    // 2. Ping Redis (Upstash)
+    if (env.UPSTASH_REDIS_REST_URL && env.UPSTASH_REDIS_REST_TOKEN) {
+      const redis = new Redis({
+        url: env.UPSTASH_REDIS_REST_URL,
+        token: env.UPSTASH_REDIS_REST_TOKEN,
+      });
+      await redis.set('keepalive', 'ping', { ex: 60 });
+    }
+
+    res.json({ success: true, message: 'Keep-alive ping successful.' });
+  } catch (err) {
+    console.error('[Job: keep-alive] Failed', err);
     res.status(500).json({ error: 'Internal server error' });
   }
 });

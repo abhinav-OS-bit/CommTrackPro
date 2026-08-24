@@ -24,6 +24,10 @@
     {
       "path": "/api/jobs/update-policy-years",
       "schedule": "0 2 * * *"
+    },
+    {
+      "path": "/api/jobs/keep-alive",
+      "schedule": "0 0 * * *"
     }
   ]
 }
