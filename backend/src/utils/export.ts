@@ -16,6 +16,33 @@ interface TxForExport {
   notes: string | null;
 }
 
+// ─── Formula-injection neutralization ────────────────────────────────────────
+const NUMERIC_RE = /^-?\d+(\.\d+)?$/;
+const FORMULA_RE = /^[=+\-@\t\r]/;
+
+// Prefix risky text with a single quote (OWASP); numeric values stay intact.
+function neutralizeFormula(s: string): string {
+  return FORMULA_RE.test(s) && !NUMERIC_RE.test(s) ? `'${s}` : s;
+}
+
+export function escapeCsvCell(value: unknown): string {
+  const raw = value === null || value === undefined ? "" : String(value);
+  const s = neutralizeFormula(raw);
+  return `"${s.replace(/"/g, "\"\"")}"`;
+}
+
+function neutralizeSheet(ws: XLSX.WorkSheet): XLSX.WorkSheet {
+  for (const key of Object.keys(ws)) {
+    if (key.startsWith("!")) continue;
+    const cell = ws[key] as XLSX.CellObject;
+    if (cell && cell.t === "s" && typeof cell.v === "string") {
+      cell.v = neutralizeFormula(cell.v);
+      if (cell.w !== undefined) cell.w = cell.v;
+    }
+  }
+  return ws;
+}
+
 const HEADERS = [
   "Date",
   "Carrier",
@@ -71,7 +98,7 @@ export function transactionToCSVRow(t: TxForExport): string {
     Number(m["Agency Net"]).toFixed(2),
     m.Notes,
   ];
-  return row.map((c) => `"${c ?? ""}"`).join(",");
+  return row.map(escapeCsvCell).join(",");
 }
 
 export function transactionsToCSV(transactions: TxForExport[]): string {
@@ -81,7 +108,7 @@ export function transactionsToCSV(transactions: TxForExport[]): string {
 
 export function transactionsToExcel(transactions: TxForExport[]): Buffer {
   const data = transactions.map(mapRow);
-  const ws = XLSX.utils.json_to_sheet(data);
+  const ws = neutralizeSheet(XLSX.utils.json_to_sheet(data));
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, "Commissions");
   return Buffer.from(XLSX.write(wb, { type: "buffer", bookType: "xlsx" }));
@@ -160,7 +187,7 @@ export function reportToCSV(reportType: string, data: any[]): string {
 
   const rows = data.map(mapFn);
   return [headers, ...rows]
-    .map((r) => r.map((c) => `"${c}"`).join(","))
+    .map((r) => r.map(escapeCsvCell).join(","))
     .join("\n");
 }
 
@@ -235,7 +262,7 @@ export function reportToExcel(reportType: string, data: any[]): Buffer {
       throw new Error(`Unknown report type: ${reportType}`);
   }
 
-  const ws = XLSX.utils.json_to_sheet(data.map(mapFn));
+  const ws = neutralizeSheet(XLSX.utils.json_to_sheet(data.map(mapFn)));
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, "Report");
   return Buffer.from(XLSX.write(wb, { type: "buffer", bookType: "xlsx" }));
