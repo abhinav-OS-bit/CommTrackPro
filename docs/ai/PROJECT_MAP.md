@@ -1,6 +1,6 @@
 # Project Map — CommTrackPro
 
-> Last refreshed: 2026-10-14 (cycle 0 discovery, baseline `ai/chore-baseline-wip`; updated at end of cycle 1 for `ai/integration-cycle1`).
+> Last refreshed: 2026-10-14 (cycle 0 discovery, baseline `ai/chore-baseline-wip`; updated at end of cycle 1 for `ai/integration-cycle1`; cycle 2 for `ai/integration-cycle2`).
 > Authoritative architecture & conventions live in [`.agents/AGENTS.md`](../../.agents/AGENTS.md) — this file records only what that doc doesn't: tooling reality, risks, and deltas.
 
 ## Purpose
@@ -20,7 +20,7 @@ Insurance commission tracking & reconciliation SaaS for independent agencies ("C
 ## Commands / quality gates
 | Gate | Command | Baseline (2026-10-14) |
 |---|---|---|
-| Backend unit tests | `npm test -w backend` | 136 pass, 1 todo, about 1 s (vitest, CT-000). Mocked Prisma/Redis only. No coverage tool installed |
+| Backend unit tests | `npm test -w backend` | 186 pass, 1 todo on `ai/integration-cycle2` (136 at cycle 1). Identical under TZ=UTC, America/New_York, Asia/Kolkata. Mocked Prisma/Redis only. No coverage tool installed |
 | Backend types | `cd backend && npx tsc --noEmit -p .` | PASS |
 | Frontend types | `cd frontend && npx tsc --noEmit -p .` | PASS |
 | Backend build | `npm run build -w backend` | PASS |
@@ -36,7 +36,9 @@ Insurance commission tracking & reconciliation SaaS for independent agencies ("C
 ## Pure functions — unit-test candidates
 Exported in CT-000 and covered by tests: `parseNumber`, `normalizeDate` (`lib/openai/parser.ts`), `applyRule` (`lib/reconciliation/splits.ts`), `calculateExpectedCommission` (`lib/reconciliation/engine.ts`).
 
-Still candidates (not yet tested unless noted): `calculateSplitSync` (`lib/reconciliation/splits.ts`), `calculatePolicyYear` (`lib/policyYear.ts`, needs injectable `now`), `classifyPaymentType`, `cleanJsonResponse`, `extractRowsLocally` (`lib/openai/parser.ts`, unexported), exported Zod schemas in `parser.ts`, `validateMagicBytes` (`routes/statements.ts`). Also tested since cycle 1: `parseSignedAmount` and `normalizeStatementPeriod`/`resolveStatementPeriod` (`lib/statementPeriod.ts`), `utils/id-input.ts`.
+Also tested since cycle 2: `calculatePolicyYear` (`lib/policyYear.ts`, takes `asOf`), split edge cases (`lib/reconciliation/splits.test.ts`), reconciliation engine (`engine.test.ts`), `requireJobSecret` (`middleware/jobAuth.test.ts`).
+
+Still candidates (not yet tested unless noted): `calculateSplitSync` (`lib/reconciliation/splits.ts`), `classifyPaymentType`, `cleanJsonResponse`, `extractRowsLocally` (`lib/openai/parser.ts`, unexported), exported Zod schemas in `parser.ts`, `validateMagicBytes` (`routes/statements.ts`). Also tested since cycle 1: `parseSignedAmount` and `normalizeStatementPeriod`/`resolveStatementPeriod` (`lib/statementPeriod.ts`), `utils/id-input.ts`.
 
 ## Risk register (severity-ranked; details in BUGS.md / BACKLOG.md)
 - **Fixed on branch, pending merge (cycle 1):**
@@ -44,8 +46,13 @@ Still candidates (not yet tested unless noted): `calculateSplitSync` (`lib/recon
   - Security: deactivated users kept access (BUG-006), missing role guards (BUG-004), `producerId` not agency-checked (BUG-005 part), on `ai/fix-003-authz-hardening`. Statement, policy and carrier IDs agency-checked on `ai/fix-001-confirm-integrity` (BUG-005 part). Legacy rows not repaired.
   - Caveat: all of the above is verified with mocked Prisma only. The confirm concurrency claim and the raw-SQL row link are not yet verified against a real Postgres (ADR-004, CT-040).
 - **Critical — money (open):** none open in the register on the branch. Known open risk: concurrent confirm not proven against real DB (CT-040).
+- **Fixed on branch, pending merge (cycle 2):**
+  - Reconciliation: unrounded compare rewrote every run; one P2002 aborted the batch; today's policy year used for historical periods (BUG-007, `ai/fix-004-reconciliation-engine`). Local-time period math in other routes is still not UTC (ADR-008).
+  - Money: split rounding could overpay a cent; FLAT split on chargebacks let the producer absorb the whole chargeback (BUG-008, `ai/fix-005-split-rounding`). The chargeback change is deliberate (ADR-007).
+  - Security: cron auth failed open without `JOB_SECRET`, and the header did not match Vercel Cron (BUG-009, `ai/fix-006-cron-auth`). Needs `JOB_SECRET` and `CRON_SECRET` set in deploy environments (ADR-009).
+  - Caveat: all of the above is mocked-Prisma/unit-test verified only. `skipDuplicates` and the cycle-1 raw SQL are not verified against a real Postgres (CT-040).
 - **High — security:** `next` critical advisory (CT-009); `xlsx@0.18.5` vulnerable (CT-008); live session cookie was committed (`e2e/storageState.json`, untracked 2026-10-14 — revocation by owner done, still in history, CT-026). PRODUCER can confirm statements and edit transactions (accepted risk, ADR-002).
-- **High — reconciliation:** unrounded Decimal compare rewrites every run; one P2002 aborts batch; today's policy year used for historical periods (CT-004); split rounding can overpay a cent (CT-005).
-- **Medium — ops:** cron auth fails open without `JOB_SECRET`, header mismatch with Vercel cron (CT-006); no cron on VPS (CT-024); CI deploys without checks (CT-021); rate limiters fail open without Redis (CT-016); no helmet/CSP (CT-022).
+- **Medium — reconciliation (open follow-ups from CT-004/005):** no alert emails for genuinely new rows in a batch that skipped a duplicate (CT-043); stale `MissingPayment` rows from earlier runs not cleaned up (CT-044, needs approval); Case B does not reopen RESOLVED records; `totalAmount` and PDF totals still float sums (CT-038, CT-042).
+- **Medium — ops:** no cron on VPS (CT-024); CI deploys without checks (CT-021); rate limiters fail open without Redis (CT-016); no helmet/CSP (CT-022).
 - **Medium — correctness (new, SUSPECTED):** `validateRequest` validates nothing on four statement/transaction schemas (BUG-011, CT-036); `requireAuth` continues without a user on DB error (BUG-012, CT-028); row PATCH non-atomic vs confirm (BUG-013, CT-037); `totalAmount` is a float sum (BUG-014, CT-038).
 - **Medium — frontend:** "Review" link doesn't resume review (BUG-010); `ParseProgress` polls forever (CT-011); confirm 409 shown as generic error (BUG-015, CT-039); no `isError` states; no role-aware UI (CT-023).

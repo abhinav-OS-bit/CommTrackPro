@@ -11,6 +11,8 @@ All notable changes made by the AI team. Format: [Keep a Changelog](https://keep
 - `lib/statementPeriod.ts` (`normalizeStatementPeriod`, `resolveStatementPeriod`) for `YYYY-MM` statement periods (CT-002, ai/fix-002-negative-amounts-period)
 - `lib/statements/confirm.ts`: confirm posting helper with an atomic status claim and bulk row-to-transaction linking (CT-001, ai/fix-001-confirm-integrity)
 - `utils/id-input.ts`: validates client-supplied ID input (CT-003, ai/fix-003-authz-hardening)
+- `middleware/jobAuth.ts` `requireJobSecret`: guards all `/api/jobs/*` routes (CT-006, ai/fix-006-cron-auth)
+- `calculatePolicyYear(effectiveDate, asOf?)` and exported `periodEndDate("YYYY-MM")` (CT-004, ai/fix-004-reconciliation-engine)
 
 ### Changed
 - Statement confirm is accepted only from `NEEDS_REVIEW`; any other status returns 409 (CT-001, ai/fix-001-confirm-integrity)
@@ -24,6 +26,11 @@ All notable changes made by the AI team. Format: [Keep a Changelog](https://keep
 - Role guards added: statement upload, row PATCH, batch PATCH and confirm (ADMIN, PRODUCER); transaction PATCH and missing-payment PATCH (ADMIN, PRODUCER); split-rule create/delete, schedule delete and producer statement send (ADMIN) (CT-003, ai/fix-003-authz-hardening)
 - The 403 response body no longer includes the caller's current role (CT-003, ai/fix-003-authz-hardening)
 - `producerId` on policy create/update and transaction PATCH must belong to the caller's agency; otherwise 400 `{ error: "Invalid producerId" }`. Non-string values also return 400 (CT-003, ai/fix-003-authz-hardening)
+- Reconciliation: expected commission is rounded to 2dp (ROUND_HALF_UP) before comparison, so unchanged records are no longer rewritten on every run (CT-004, ai/fix-004-reconciliation-engine)
+- Reconciliation: policy year is computed as of the end of the statement period; policies effective after the period are skipped (CT-004, ai/fix-004-reconciliation-engine)
+- Reconciliation: all period and policy-year date math is UTC (effective dates are stored as UTC midnight). `calculatePolicyYear` defaults to UTC getters. A malformed statement period logs a warning and falls back to today (CT-004, ai/fix-004-reconciliation-engine)
+- Splits: producer and agency amounts sum to the total exactly at 2dp; the rounding remainder goes to the agency. Chargebacks are rounded symmetrically. FLAT values are rounded to 2dp (CT-005, ai/fix-005-split-rounding)
+- Behaviour change: a FLAT split on a negative (chargeback) total is now `sign × min(flat, |total|)`. The producer no longer absorbs the whole chargeback, so producer chargeback totals on statements, PDFs and reports are smaller than before (ADR-007) (CT-005, ai/fix-005-split-rounding)
 
 ### Fixed
 - Statement confirm can no longer double-post: a repeated confirm returns 409 and the claim is atomic. Verified with mocked Prisma only; real concurrency not yet tested (CT-001, ai/fix-001-confirm-integrity) — BUG-001
@@ -31,10 +38,15 @@ All notable changes made by the AI team. Format: [Keep a Changelog](https://keep
 - AI-detected statement period is persisted on confirm instead of defaulting to the current month (CT-002, ai/fix-002-negative-amounts-period) — BUG-003
 - Mutating routes listed in ADR-002 enforce a role guard; a VIEWER token no longer gets 200 on `PATCH /api/transactions/:id` (CT-003, ai/fix-003-authz-hardening) — BUG-004
 - Deactivated users are rejected by the API, including cache hits; legacy cache entries are re-fetched (CT-003, ai/fix-003-authz-hardening) — BUG-006
+- Reconciliation no longer rewrites unchanged `MissingPayment` records on every run (2dp compare) (CT-004, ai/fix-004-reconciliation-engine) — BUG-007
+- Reconciliation uses `createMany({ skipDuplicates: true })` and counts `created` from the result, so a duplicate no longer aborts the batch with P2002. Relies on `@@unique([policyId, statementPeriod])`; not yet verified against a real Postgres (CT-004, ai/fix-004-reconciliation-engine) — BUG-007
+- Split rounding can no longer overpay a cent; e.g. total 0.01 at 50% gives 0.01 producer + 0.00 agency (CT-005, ai/fix-005-split-rounding) — BUG-008
 
 ### Security
 - Untracked `e2e/storageState.json` (contained a Supabase session cookie; still present in git history — CT-026) (ai/chore-baseline-wip)
 - Client-supplied `producerId` (CT-003, ai/fix-003-authz-hardening), statement `carrierId`/`matchedPolicyId` on upload, row PATCH, batch PATCH and confirm, and unscoped policy lookups (CT-001, ai/fix-001-confirm-integrity) must belong to the caller's agency. Foreign IDs are rejected. Existing rows saved before this change are not re-checked. — BUG-005
+- Job endpoints (`/api/jobs/check-renewals`, `weekly-summary`, `update-policy-years`, `keep-alive`) fail closed: 503 when `JOB_SECRET` is unset, 401 on a wrong secret. The secret is compared with `timingSafeEqual`; `Authorization: Bearer <secret>` (Vercel Cron) is accepted as well as `x-job-secret` (CT-006, ai/fix-006-cron-auth) — BUG-009 (ADR-009)
+- **Deployment action required:** set `JOB_SECRET` in every environment and Vercel `CRON_SECRET` to the same value. Until this is done, every cron endpoint (including keep-alive) returns 503 or 401. The VPS still has no cron trigger (CT-024).
 
 ### Removed
 - Untracked generated artifacts: `e2e/playwright-report/**`, `e2e/test-results/.last-run.json`, `repomix-output.xml` (ai/chore-baseline-wip)

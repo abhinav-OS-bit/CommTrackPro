@@ -39,17 +39,24 @@
 - Repro: admin deactivates member → member's token still works for all routes.
 
 ### BUG-007 — Reconciliation rewrites every run / batch abort / wrong policy year
-- Severity: High · Status: SUSPECTED · Backlog: CT-004
-- Location: `backend/src/lib/reconciliation/engine.ts` (~L116 unrounded compare, ~L148 P2002 aborts batch, ~L219 today's policy year)
+- Severity: High · Status: FIXED in `ai/fix-004-reconciliation-engine` (pending merge) · Backlog: CT-004 (DONE)
+- Location: `backend/src/lib/reconciliation/engine.ts` (unrounded compare, P2002 aborts batch, today's policy year)
+- Fixed: expected commission rounded to 2dp (ROUND_HALF_UP), so unchanged records are not rewritten each run; `createMany({ skipDuplicates: true })` with `created = result.count`; policy year computed as of the end of the statement period; policies effective after the period are skipped; period and policy-year math in UTC; malformed period logs a warning and falls back to today.
+- Known gaps (not fixed): when duplicates are skipped, no alert emails go out for that batch, so genuinely new rows are never emailed (CT-043). `MissingPayment` rows created by earlier buggy runs for pre-effective periods are not cleaned up (CT-044, needs approval). Case B updates amounts on RESOLVED records but does not reopen them. `statementPeriod` is still an unvalidated `z.string()` upstream (CT-035).
+- Verification: mocked Prisma only. The `skipDuplicates` path relies on `@@unique([policyId, statementPeriod])` and is unverified against a real Postgres (CT-040).
 
 ### BUG-008 — Split rounding can overpay; negative FLAT split
-- Severity: High · Status: SUSPECTED · Backlog: CT-005
-- Location: `backend/src/lib/reconciliation/splits.ts` (~L123, ~L130)
+- Severity: High · Status: FIXED in `ai/fix-005-split-rounding` (pending merge) · Backlog: CT-005 (DONE)
+- Location: `backend/src/lib/reconciliation/splits.ts`
 - Repro: total 0.01 at 50% → producer 0.01 + agency 0.01 = 0.02.
+- Fixed: producer + agency equals the total exactly at 2dp (half-up applied once to the producer share; remainder to agency). Chargebacks are symmetric. FLAT split on a negative total is `sign × min(flat, |total|)`; previously the producer absorbed the whole chargeback (ADR-007, deliberate behaviour change). `-0` normalised to 0.
+- Remaining float upstream (not fixed): `statements.ts` `totalAmount` float sum (BUG-014, CT-038); `producers.ts` PDF total float reduce (CT-042).
 
 ### BUG-009 — Cron endpoints public when JOB_SECRET unset
-- Severity: Medium · Status: SUSPECTED · Backlog: CT-006
-- Location: `backend/src/routes/jobs.ts` (~L12-19), `env.ts` (JOB_SECRET optional)
+- Severity: Medium · Status: FIXED in `ai/fix-006-cron-auth` (pending merge) · Backlog: CT-006 (DONE)
+- Location: `backend/src/routes/jobs.ts`, `backend/src/middleware/jobAuth.ts` (new), `env.ts` (JOB_SECRET still optional)
+- Fixed: `requireJobSecret` on all four job routes. Fails closed with 503 when `JOB_SECRET` is unset or empty. Accepts `x-job-secret` or `Authorization: Bearer <secret>`; sha256 + `timingSafeEqual`; 401 otherwise (ADR-009).
+- Deployment action: set `JOB_SECRET` in every environment and Vercel `CRON_SECRET` to the same value. Until then the cron endpoints return 503/401. The VPS has no cron trigger (CT-024).
 
 ### BUG-010 — "Review" link on statements list doesn't resume review
 - Severity: Medium · Status: SUSPECTED · Backlog: CT-010

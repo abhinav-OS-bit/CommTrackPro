@@ -43,3 +43,43 @@ One entry per cycle, newest last.
   5. CT-006: cron auth fail-closed.
   6. CT-007: CSV injection.
   7. CT-008 and CT-009: dependency upgrades (need user approval).
+
+## Cycle 2 — Reconciliation, splits and cron auth (2026-10-14)
+- **Done (branches and commits):**
+  - CT-004 DONE on `ai/fix-004-reconciliation-engine` (c877901, fdd0bef): 2dp compare; `createMany` with `skipDuplicates`; policy year as of statement period end; UTC period math (ADR-008); BUG-007.
+  - CT-005 DONE on `ai/fix-005-split-rounding` (8fe581a, 3a3c831): producer + agency equals total exactly; sign-aware FLAT split on chargebacks (ADR-007, deliberate change); BUG-008.
+  - CT-006 DONE on `ai/fix-006-cron-auth` (b9f1ec0): `requireJobSecret` fails closed (503 without `JOB_SECRET`); timing-safe check; accepts Vercel Bearer (ADR-009); BUG-009.
+  - `ai/integration-cycle2` = `ai/integration-cycle1` + CT-004 + CT-005 + CT-006 as a rehearsal (b3995c6). No conflicts. **Not intended to be merged as-is**; user decides.
+- **Review loops:** CT-004: 1 loop (UTC math, malformed-period warning, email-gate tests fixed). CT-005: 1 loop (`-0` normalisation, tests). CT-006: 0 loops (approved; ops note only).
+- **Metrics:**
+  - Tests: 136 → 186 (1 todo). Identical under TZ=UTC, America/New_York and Asia/Kolkata.
+  - Gates on `ai/integration-cycle2`: backend and frontend `tsc` clean, backend build clean. Frontend build not rerun (no frontend files changed). e2e never run.
+  - Bugs: 9 of 15 fixed on branches (BUG-001 to BUG-009; BUG-005 with the legacy-rows note). 6 open: BUG-010 (frontend resume), BUG-011 (validateRequest, CT-036), BUG-012 (requireAuth DB error, CT-028), BUG-013 (row PATCH race, CT-037), BUG-014 (float total, CT-038), BUG-015 (409 toast, CT-039).
+  - Backlog: CT-042 to CT-044 added (follow-ups from the CT-004/005 reviews).
+- **Failed / surprises:**
+  - The CT-005 developer's first hand-back was an empty `PLACEHOLDER`. The orchestrator verified the work through git.
+  - The main checkout is now on branch `claude`, used by the unattended runner (ADR-006). All cycle-2 integration ran in separate worktrees (`../CommTrackPro-ct004`, `-ct005`, `-ct006`, `-int2`). The main checkout was never switched.
+  - The deploy needs `JOB_SECRET` and Vercel `CRON_SECRET` set to the same value. Without this, all cron endpoints return 503/401 (including keep-alive).
+- **Model usage:** opus for development and review of CT-004, and review of CT-005. sonnet for development of CT-005 and CT-006, and for the review of CT-006. haiku for docs.
+- **Caveats:**
+  - All CT-004/005/006 tests use mocked Prisma. `skipDuplicates` relies on `@@unique([policyId, statementPeriod])` and is not verified against a real Postgres. The cycle-1 raw SQL is also still unverified (CT-040 needs a disposable test DB: user approval).
+  - The chargeback FLAT-split change lowers producer chargeback totals on statements, PDFs and reports. Historical values are not recomputed.
+  - e2e never run (destructive; forbidden for the AI team).
+- **Lessons:**
+  - Reviews found issues in the date math (local vs UTC) and the email gate that the tests did not catch. Tests now cover those cases.
+  - Known gaps in CT-004 (no alerts for skipped duplicates, stale MissingPayment rows) were logged as CT-043 and CT-044 rather than fixed here.
+- **Proposed cycle 3 priorities:**
+  1. CT-007: CSV export injection.
+  2. CT-036 with CT-027: `validateRequest` wrapping (BUG-011).
+  3. CT-010 and CT-011: frontend resume-review and `ParseProgress` timeout.
+  4. CT-012: `requireActivePlan` checks `isActive`.
+  5. CT-013 and CT-014: parser regex hardening and CSV quoting.
+  6. CT-043: email newly created rows only.
+- **Items needing user approval (not started):**
+  - CT-040: disposable test database.
+  - CT-008 and CT-009: dependency upgrades.
+  - CT-021: CI workflow (`.github/`).
+  - CT-024: cron trigger on VPS (prod config).
+  - CT-026: purge `e2e/storageState.json` from git history (user action).
+  - CT-044: cleanup of stale MissingPayment rows (data change).
+  - Deploy environment: `CRON_SECRET` on Vercel, `JOB_SECRET` in all environments.

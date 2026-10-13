@@ -310,6 +310,9 @@ Content-Type: application/json
 | GET | `/api/jobs/check-renewals` | Cron: renewal alerts |
 | GET | `/api/jobs/weekly-summary` | Cron: weekly email summary |
 | GET | `/api/jobs/update-policy-years` | Cron: auto-increment policy years |
+| GET | `/api/jobs/keep-alive` | Cron: DB ping |
+
+**Job endpoint auth (CT-006, ADR-009):** all four `/api/jobs/*` routes use `requireJobSecret` (`middleware/jobAuth.ts`). It returns 503 when `JOB_SECRET` is unset or empty, 401 for a missing or wrong secret, and checks with `timingSafeEqual` on sha256 digests. Accepts `x-job-secret: <secret>` or `Authorization: Bearer <secret>`.
 
 **Role requirements (ADR-002, enforced with `requireRole`):**
 - ADMIN or PRODUCER: `POST /api/statements/upload`, `PATCH /api/statements/:id/rows/:rowId`, `PATCH /api/statements/:id/rows-batch`, `POST /api/statements/:id/confirm`, `PATCH /api/transactions/:id`, `PATCH /api/missing-payments/:id`.
@@ -341,7 +344,8 @@ Content-Type: application/json
 | `LEMON_SQUEEZY_WEBHOOK_SECRET` | Optional | Webhook signature verification |
 | `UPSTASH_REDIS_REST_URL` | Optional | Redis cache URL |
 | `UPSTASH_REDIS_REST_TOKEN` | Optional | Redis cache token |
-| `JOB_SECRET` | Optional | Secret for cron job authentication |
+| `JOB_SECRET` | Optional in `env.ts`, but **required for job endpoints**: `/api/jobs/*` return 503 when unset or empty (CT-006, ADR-009). Sent as `x-job-secret` or `Authorization: Bearer` |
+| `CRON_SECRET` | Vercel project env only (not read by `env.ts`). Vercel Cron sends `Authorization: Bearer $CRON_SECRET`, so set it equal to `JOB_SECRET` |
 
 ### Frontend (`frontend/.env.local`)
 | Variable | Required | Description |
@@ -405,6 +409,8 @@ cd e2e && npx playwright test
 8. **Statement flow**: StatementRows go through `PENDING → CONFIRMED/CORRECTED/SKIPPED`. Only `CONFIRMED` rows create transactions. A statement's `parseStatus` progresses: `PENDING → PROCESSING → NEEDS_REVIEW → CONFIRMED`.
 - **Confirm is idempotent via a status claim (ADR-003).** Confirm is accepted only from `NEEDS_REVIEW`. The first write in the confirm `$transaction` is `updateMany({ where: { id, agencyId, parseStatus: "NEEDS_REVIEW" } })`. If `count !== 1`, the handler returns 409 and the transaction rolls back. All posting happens in that same transaction.
 - **Row-to-transaction linking uses raw SQL (ADR-004).** Confirm links rows to transactions with `$executeRaw` (`unnest`, 5000-row chunks) in `lib/statements/confirm.ts`. This has not yet been run against a real Postgres. Do not change it without an integration test (CT-040).
+- **Commission splits (CT-005, ADR-007).** `producerAmount + agencyNet === total` exactly at 2dp. Half-up rounding is applied once, to the producer share, computed on the magnitude; the remainder goes to the agency. Chargebacks (negative totals) are symmetric. FLAT on a negative total is `sign × min(flat, |total|)`, so the producer bears at most the flat amount. `-0` is normalised to 0.
+- **Reconciliation dates and rounding (CT-004, ADR-008).** Period and policy-year math use UTC (effective dates are stored as UTC midnight). Use `calculatePolicyYear(effectiveDate, asOf?)` and `periodEndDate("YYYY-MM")`. Expected commission is rounded to 2dp (ROUND_HALF_UP) before comparison. `MissingPayment` creation uses `createMany({ skipDuplicates: true })`, which relies on `@@unique([policyId, statementPeriod])`.
 - **Client IDs must belong to the caller's agency.** Covers `carrierId` and `matchedPolicyId` on statement upload, row PATCH, batch PATCH and confirm, and `producerId` on policy create/update and transaction PATCH (400 `Invalid producerId`). Input shape checks for IDs live in `utils/id-input.ts`. Rows stored before these checks are not re-checked.
 
 ### Authorization

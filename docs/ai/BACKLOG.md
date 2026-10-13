@@ -30,13 +30,37 @@ Order: CT-000 → merged into baseline → CT-003 ∥ CT-002 → CT-001 (branche
 - AC: Zod transforms and `parseNumber` preserve sign for `(1,234.56)`, `-12`, `12.00-`, `$(5.00)`; AI `statementPeriod` validated as `YYYY-MM` and persisted in `processStatementAsync`; confirm rejects invalid period with 400; `confidenceScore` clamped to [0,1]; table-driven tests written first and shown failing.
 - Files: `backend/src/lib/openai/parser.ts`, `backend/src/routes/statements.ts` (`processStatementAsync` only — coordinate with CT-001/003 on merge).
 
+## Cycle 2 (approved 2026-10-14)
+| ID | Type | Sev | Effort | Status | Branch | Summary |
+|---|---|---|---|---|---|---|
+| CT-004 | bug | High | M | DONE | `ai/fix-004-reconciliation-engine` (c877901, fdd0bef) | Reconciliation: 2dp compare; `createMany({ skipDuplicates })`; policy year as of statement period end; UTC period math (BUG-007) |
+| CT-005 | bug | High | S | DONE | `ai/fix-005-split-rounding` (8fe581a, 3a3c831) | Split rounding sums exactly to total; sign-aware FLAT split on chargebacks (BUG-008) |
+| CT-006 | security | Medium | S | DONE | `ai/fix-006-cron-auth` (b9f1ec0) | Job endpoints fail closed (503 without `JOB_SECRET`); timing-safe check; accepts `Authorization: Bearer` (BUG-009) |
+
+Order: CT-004 ∥ CT-005 ∥ CT-006 (all based on `ai/chore-baseline-wip`, independent of the cycle-1 fix branches). Rehearsal merge: `ai/integration-cycle2` = `ai/integration-cycle1` + the three branches, no conflicts. Not intended to be merged as-is; user decides.
+
+**Deployment action (CT-006):** set `JOB_SECRET` in every environment, and set Vercel `CRON_SECRET` to the same value (Vercel Cron sends `Authorization: Bearer $CRON_SECRET`). Without this, all job endpoints return 503/401.
+
+### CT-004 — Reconciliation engine (BUG-007)
+- AC: expected commission rounded to 2dp (ROUND_HALF_UP) before compare; unchanged records not rewritten; `createMany({ skipDuplicates: true })` with `created = result.count`; policy year computed as of the end of the statement period; policies effective after the period skipped; malformed period logs a warning and falls back to today; period/policy-year math in UTC. Reopen/resolve logic and emails unchanged.
+- Known gaps (see CT-043, CT-044): when duplicates are skipped, no alert emails go out for the batch; stale `MissingPayment` rows from earlier runs not cleaned up; Case B updates amounts on RESOLVED records but does not reopen them; `statementPeriod` is still an unvalidated `z.string()` upstream (CT-035).
+- Files: `backend/src/lib/reconciliation/engine.ts`, `backend/src/lib/policyYear.ts` (`calculatePolicyYear` gains `asOf`).
+- Note: tests are mocked. `skipDuplicates` relies on `@@unique([policyId, statementPeriod])` and is not verified against real Postgres (CT-040).
+
+### CT-005 — Split rounding (BUG-008)
+- AC: producer + agency net === total exactly at 2dp; half-up applied once to the producer share (magnitude); remainder to agency; chargebacks symmetric; FLAT split on a negative total = sign × min(flat, |total|); FLAT value rounded to 2dp; `-0` normalised to 0.
+- **Behaviour change (ADR-007):** producer chargeback totals on statements, PDFs and reports become smaller than before (the producer used to absorb the entire chargeback).
+- Remaining float upstream (CT-038, CT-042): `statements.ts` `totalAmount` float sum; `producers.ts` PDF total float reduce.
+- Files: `backend/src/lib/reconciliation/splits.ts`.
+
+### CT-006 — Cron auth (BUG-009)
+- AC: new `backend/src/middleware/jobAuth.ts` `requireJobSecret` on `check-renewals`, `weekly-summary`, `update-policy-years`, `keep-alive`; 503 when `JOB_SECRET` unset/empty (fails closed; `JOB_SECRET` stays optional in `env.ts` to avoid boot failure, ADR-009); accepts `x-job-secret` or `Authorization: Bearer`; sha256 + `timingSafeEqual`; 401 otherwise.
+- Files: `backend/src/middleware/jobAuth.ts`, `backend/src/routes/jobs.ts`.
+
 ## Later cycles (prioritized)
 | ID | Type | Sev | Effort | Summary | Notes |
 |---|---|---|---|---|---|
-| CT-004 | bug | High | M | Reconciliation: round expected to 2dp before compare; `createMany({ skipDuplicates })`; historical policy year; reopen resolved on Case B | `lib/reconciliation/engine.ts` |
-| CT-005 | bug | High | S | Split rounding drift (allocate remainder) and negative FLAT split | `splits.ts` |
-| CT-006 | security | Medium | S | Cron auth: fail closed, `timingSafeEqual`, accept `Authorization: Bearer` (Vercel) | `routes/jobs.ts`, `env.ts` |
-| CT-007 | security | Medium | S | CSV export: escape `"`, neutralize leading `= + - @` | `utils/export.ts` |
+| CT-007 | security | Medium | S | CSV export: escape `"`, neutralize leading `= + - @` (**next**) | `utils/export.ts` |
 | CT-008 | security | High | M | Replace `xlsx@0.18.5` | NEEDS APPROVAL (dep) |
 | CT-009 | security | Critical | S | Upgrade `next` past advisory; `multer` > 2.2.0; `npm audit fix` | NEEDS APPROVAL (dep versions) |
 | CT-010 | bug | Medium | M | Frontend: resume review via `/statements/upload?review=<id>` | BUG-010 |
@@ -71,3 +95,6 @@ Order: CT-000 → merged into baseline → CT-003 ∥ CT-002 → CT-001 (branche
 | CT-039 | bug | Low | S | Frontend: confirm 409 shown as error toast with no refresh/redirect (BUG-015) | `statements/upload/page.tsx:83-84` |
 | CT-040 | test | Medium | M | Integration test of confirm + raw-SQL row→transaction link against a disposable Postgres (ADR-004). **NEEDS APPROVAL** (test DB — never the real one) | `lib/statements/confirm.ts` |
 | CT-041 | chore | Low | S | Rename leftover producer-flavoured names in confirm; dedupe carrier checks | `lib/statements/confirm.ts` |
+| CT-042 | bug | Low | S | `producers.ts` PDF totals use a float `reduce` over `producerAmount` (Decimal values after CT-005); sum with Decimal (follow-up to BUG-014) | `routes/producers.ts` |
+| CT-043 | bug | Medium | S | Reconciliation: email only newly created rows. Switch to `createManyAndReturn({ skipDuplicates: true })` and send alerts for returned rows; today, a batch with any skipped duplicate sends no alerts for its genuinely new rows (follow-up to CT-004) | `lib/reconciliation/engine.ts` |
+| CT-044 | chore | Low | S | One-time cleanup script/report for `MissingPayment` rows created by earlier buggy runs for periods before the policy's effective date. **NEEDS APPROVAL** (data change; never run without user sign-off) | `lib/reconciliation/engine.ts`, data |
