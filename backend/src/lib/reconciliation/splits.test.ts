@@ -35,5 +35,5 @@ describe("applyRule", () => {
     expect(r).toEqual({ producerAmount: 10, agencyNet: 90 });
   });
 
-  it.todo("BUG-002: split rounding should not lose or gain a cent (producer + agency === total)");
+  it.todo("BUG-008: split rounding should not lose or gain a cent (producer + agency === total)");
 });
