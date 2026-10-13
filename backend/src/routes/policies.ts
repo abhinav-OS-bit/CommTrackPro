@@ -3,6 +3,7 @@ import { requireAuth, requireRole } from "../middleware/auth";
 import { requireActivePlan } from "../middleware/requireActivePlan";
 import prisma from "../lib/prisma";
 import { getAgencyContext } from "../utils/get-agency";
+import { resolveProducerIdInput } from "../utils/producer-id";
 import { z } from "zod";
 import { validateRequest } from "../middleware/validate";
 
@@ -134,9 +135,14 @@ router.post(
       }
 
       // Verify producer belongs to agency
-      if (producerId) {
+      const producerInput = resolveProducerIdInput(producerId);
+      if (producerInput.kind === "invalid") {
+        res.status(400).json({ error: "Invalid producerId" });
+        return;
+      }
+      if (producerInput.kind === "check") {
         const producer = await prisma.producer.findFirst({
-          where: { id: producerId, agencyId: ctx.agencyId },
+          where: { id: producerInput.id, agencyId: ctx.agencyId },
           select: { id: true },
         });
         if (!producer) {
@@ -290,9 +296,14 @@ router.patch(
       const { carrierId: _c, policyNumber: _p, ...updateFields } = req.body;
 
       // Verify producer belongs to agency
-      if (updateFields.producerId) {
+      const producerInput = resolveProducerIdInput(updateFields.producerId);
+      if (producerInput.kind === "invalid") {
+        res.status(400).json({ error: "Invalid producerId" });
+        return;
+      }
+      if (producerInput.kind === "check") {
         const producer = await prisma.producer.findFirst({
-          where: { id: updateFields.producerId, agencyId: ctx.agencyId },
+          where: { id: producerInput.id, agencyId: ctx.agencyId },
           select: { id: true },
         });
         if (!producer) {

@@ -30,8 +30,11 @@ function rolesFor(router: any, method: string, path: string): string[] | null {
   if (!layer) throw new Error(`route not found: ${method} ${path}`);
   const handlers = layer.route.stack.map((s: any) => s.handle);
   const guard = handlers.find((h: any) => h.roles);
+  const auth = handlers.findIndex((h: any) => h.name === "requireAuth");
   // role guard must come right after requireAuth, before plan check/handler
   if (guard) {
+    expect(auth).toBeGreaterThanOrEqual(0);
+    expect(auth).toBeLessThan(handlers.indexOf(guard));
     expect(handlers.indexOf(guard)).toBeLessThan(handlers.length - 1);
     const active = handlers.findIndex((h: any) => h.name === "requireActivePlan");
     if (active !== -1) expect(handlers.indexOf(guard)).toBeLessThan(active);
@@ -44,17 +47,17 @@ const A = ["ADMIN"];
 
 describe("ADR-002 route role guards", () => {
   it.each([
-    [statements, "post", "/upload", AP],
-    [statements, "patch", "/:id/rows/:rowId", AP],
-    [statements, "patch", "/:id/rows-batch", AP],
-    [statements, "post", "/:id/confirm", AP],
-    [transactions, "patch", "/:id", AP],
-    [missingPayments, "patch", "/:id", AP],
-    [producers, "post", "/:id/split-rules", A],
-    [producers, "delete", "/:id/split-rules/:ruleId", A],
-    [producers, "post", "/:id/statement/send", A],
-    [carriers, "delete", "/:id/schedule/:scheduleId", A],
-  ])("%#", (router, method, path, roles) => {
+    ["post", "/upload", statements, AP],
+    ["patch", "/:id/rows/:rowId", statements, AP],
+    ["patch", "/:id/rows-batch", statements, AP],
+    ["post", "/:id/confirm", statements, AP],
+    ["patch", "/:id", transactions, AP],
+    ["patch", "/:id", missingPayments, AP],
+    ["post", "/:id/split-rules", producers, A],
+    ["delete", "/:id/split-rules/:ruleId", producers, A],
+    ["post", "/:id/statement/send", producers, A],
+    ["delete", "/:id/schedule/:scheduleId", carriers, A],
+  ])("%s %s", (method, path, router, roles) => {
     expect(rolesFor(router, method, path)).toEqual(roles);
   });
 });

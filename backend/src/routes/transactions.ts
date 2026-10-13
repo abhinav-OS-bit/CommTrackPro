@@ -2,6 +2,7 @@ import { Router, Request, Response } from "express";
 import { requireAuth, requireRole } from "../middleware/auth";
 import prisma from "../lib/prisma";
 import { getAgencyContext } from "../utils/get-agency";
+import { resolveProducerIdInput } from "../utils/producer-id";
 import { calculateSplit } from "../lib/reconciliation/splits";
 import { transactionsToCSV, transactionsToExcel } from "../utils/export";
 import { z } from "zod";
@@ -321,9 +322,14 @@ router.patch(
       const { notes, producerId } = req.body;
 
       // Verify producer belongs to agency
-      if (producerId) {
+      const producerInput = resolveProducerIdInput(producerId);
+      if (producerInput.kind === "invalid") {
+        res.status(400).json({ error: "Invalid producerId" });
+        return;
+      }
+      if (producerInput.kind === "check") {
         const producer = await prisma.producer.findFirst({
-          where: { id: producerId, agencyId: ctx.agencyId },
+          where: { id: producerInput.id, agencyId: ctx.agencyId },
           select: { id: true },
         });
         if (!producer) {
