@@ -132,6 +132,7 @@ export function applyRule(
   }
 
   producerAmount = producerAmount.times(sign);
+  if (producerAmount.isZero()) producerAmount = new Prisma.Decimal(0); // avoid -0
 
   // Remainder goes to the agency so producer + agency === total exactly
   const agencyNet = total.minus(producerAmount);

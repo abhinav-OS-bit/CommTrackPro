@@ -68,6 +68,18 @@ describe("applyRule rounding and signs (BUG-008)", () => {
     expect(r.agencyNet).toBe(agency);
   });
 
+  it("does not return negative zero for a 0% rate on a negative total", () => {
+    const r = applyRule(pct(0), -33.33);
+    expect(Object.is(r.producerAmount, 0)).toBe(true);
+    expect(r.agencyNet).toBe(-33.33);
+  });
+
+  it("rounds a sub-cent FLAT value half-up and keeps the sum exact", () => {
+    const r = applyRule(flat(25.005), 100);
+    expect(r.producerAmount).toBe(25.01);
+    expect(r.agencyNet).toBe(74.99);
+  });
+
   it("keeps producer + agency === total for many totals x rates", () => {
     const rates = [0, 0.01, 1, 12.5, 25, 33.33, 33.333, 50, 66.67, 99.99, 100];
     for (let cents = -2500; cents <= 2500; cents += 7) {
