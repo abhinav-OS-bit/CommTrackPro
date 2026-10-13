@@ -20,10 +20,19 @@ export function parseSignedAmount(raw: string | null | undefined): number | null
   if (raw == null) return null;
   const s = raw.trim();
   if (!s || s === "-" || s.toUpperCase() === "N/A") return null;
-  const negative = (s.includes("(") && s.includes(")")) || s.includes("-");
-  const num = parseFloat(s.replace(/[^0-9.]+/g, ""));
+  // Keep only characters meaningful for amounts (drops $, letters, spaces).
+  // A sign is valid only as a leading "-"/"+", a trailing "-", or parentheses
+  // ("-(5)" and "(5)-" are treated as negative).
+  const t = s.replace(/[^0-9.,()+-]+/g, "");
+  const m = t.match(/^([+-]?)(\(?)([0-9.,]+)(\)?)(-?)$/);
+  if (!m) return null;
+  const [, lead, open, digits, close, trail] = m;
+  if (!open !== !close) return null;
+  if (lead === "-" && trail === "-") return null;
+  const num = parseFloat(digits.replace(/,/g, ""));
   if (isNaN(num)) return null;
-  return negative ? -num : num;
+  const negative = lead === "-" || !!open || trail === "-";
+  return negative && num !== 0 ? -num : num;
 }
 
 /** Clamps a confidence score to [0, 1]; non-numeric falls back to 0. */

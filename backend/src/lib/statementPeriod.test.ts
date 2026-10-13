@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { normalizeStatementPeriod } from "./statementPeriod";
+import { normalizeStatementPeriod, resolveStatementPeriod } from "./statementPeriod";
 
 describe("normalizeStatementPeriod", () => {
   it.each([
@@ -17,5 +17,18 @@ describe("normalizeStatementPeriod", () => {
     [202601, null],
   ])("%j -> %j", (input, expected) => {
     expect(normalizeStatementPeriod(input)).toBe(expected);
+  });
+});
+
+describe("resolveStatementPeriod", () => {
+  it.each([
+    [null, "2026-02", "2026-02"],
+    ["", "2026-02", "2026-02"],
+    [undefined, "2026-02", "2026-02"],
+    ["2025-11", "2026-02", "2025-11"],
+    [null, null, null],
+    ["2025-11", null, "2025-11"],
+  ])("existing %j detected %j -> %j", (existing, detected, expected) => {
+    expect(resolveStatementPeriod(existing, detected)).toBe(expected);
   });
 });

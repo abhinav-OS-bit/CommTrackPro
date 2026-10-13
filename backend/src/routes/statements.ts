@@ -24,7 +24,10 @@ import { runBackground } from "../utils/background";
 import { sendStatementParsed } from "../lib/email";
 import { z } from "zod";
 import { validateRequest } from "../middleware/validate";
-import { normalizeStatementPeriod } from "../lib/statementPeriod";
+import {
+  normalizeStatementPeriod,
+  resolveStatementPeriod,
+} from "../lib/statementPeriod";
 
 const router = Router();
 
@@ -385,6 +388,19 @@ async function processStatementAsync(
       ) / 100;
 
     const detectedPeriod = normalizeStatementPeriod(parsed.statementPeriod);
+    if (parsed.statementPeriod && !detectedPeriod) {
+      console.warn(
+        `⚠️ [processStatementAsync] Ignoring invalid AI statement period: ${parsed.statementPeriod}`,
+      );
+    }
+    const existingStatement = await prisma.statement.findUnique({
+      where: { id: statementId },
+      select: { statementPeriod: true },
+    });
+    const periodToSave = resolveStatementPeriod(
+      existingStatement?.statementPeriod,
+      detectedPeriod,
+    );
 
     await prisma.statement.update({
       where: { id: statementId },
@@ -393,7 +409,7 @@ async function processStatementAsync(
         totalRows: parsed.rows.length,
         totalAmount,
         carrierId: carrierId || null,
-        ...(detectedPeriod ? { statementPeriod: detectedPeriod } : {}),
+        ...(periodToSave ? { statementPeriod: periodToSave } : {}),
       },
     });
 

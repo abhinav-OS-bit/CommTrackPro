@@ -42,8 +42,27 @@ describe("parseNumber", () => {
     ["1,234.56", 1234.56],
     ["", null],
     ["garbage", null],
+    ["1,234.56-", -1234.56],
+    ["+5", 5],
+    [" -5 ", -5],
+    ["-0", 0],
+    ["0-", 0],
+    ["--5", null],
+    ["12-34", null],
+    ["2026-01-15", null],
+    // Documented: sign plus parentheses is still negative
+    ["-(5)", -5],
+    ["(5)-", -5],
   ])("preserves sign: %j -> %j", (input, expected) => {
     expect(parseNumber(input)).toBe(expected);
+  });
+});
+
+describe("parseNumber known limitations", () => {
+  // KNOWN LIMITATION: European "1.234,56" is not supported; commas are
+  // stripped as thousands separators, so it parses as 1.23456.
+  it("pins European 1.234,56 current behaviour", () => {
+    expect(parseNumber("1.234,56")).toBe(1.23456);
   });
 });
 
