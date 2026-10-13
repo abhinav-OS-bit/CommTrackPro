@@ -10,6 +10,29 @@ const genAI = env.GEMINI_API_KEY
   ? new GoogleGenerativeAI(env.GEMINI_API_KEY)
   : null;
 
+// ─── Amount Helpers ──────────────────────────────────────────────────────────
+
+/**
+ * Parses a money string preserving sign. Negative forms: "(1,234.56)",
+ * "$(5.00)", "12.00-", "-12". Returns null for empty / placeholder / garbage.
+ */
+export function parseSignedAmount(raw: string | null | undefined): number | null {
+  if (raw == null) return null;
+  const s = raw.trim();
+  if (!s || s === "-" || s.toUpperCase() === "N/A") return null;
+  const negative = (s.includes("(") && s.includes(")")) || s.includes("-");
+  const num = parseFloat(s.replace(/[^0-9.]+/g, ""));
+  if (isNaN(num)) return null;
+  return negative ? -num : num;
+}
+
+/** Clamps a confidence score to [0, 1]; non-numeric falls back to 0. */
+export function clampConfidence(v: number | string): number {
+  const n = typeof v === "number" ? v : parseFloat(v);
+  if (!Number.isFinite(n)) return 0;
+  return Math.min(1, Math.max(0, n));
+}
+
 // ─── Types & Schemas ─────────────────────────────────────────────────────────
 
 export const parsedStatementRowSchema = z.object({
@@ -20,15 +43,11 @@ export const parsedStatementRowSchema = z.object({
   premium: z
     .union([z.number(), z.string()])
     .nullable()
-    .transform((v) =>
-      typeof v === "string" ? parseFloat(v.replace(/[^0-9.-]+/g, "")) : v,
-    ),
+    .transform((v) => (typeof v === "string" ? parseSignedAmount(v) : v)),
   commissionAmount: z
     .union([z.number(), z.string()])
     .nullable()
-    .transform((v) =>
-      typeof v === "string" ? parseFloat(v.replace(/[^0-9.-]+/g, "")) : v,
-    ),
+    .transform((v) => (typeof v === "string" ? parseSignedAmount(v) : v)),
   paymentType: z
     .enum([
       "NEW_BUSINESS",
@@ -40,7 +59,7 @@ export const parsedStatementRowSchema = z.object({
     ])
     .nullable(),
   effectiveDate: z.string().nullable(),
-  confidenceScore: z.number(),
+  confidenceScore: z.union([z.number(), z.string()]).transform(clampConfidence),
 });
 export type ParsedStatementRow = z.infer<typeof parsedStatementRowSchema>;
 
@@ -50,9 +69,7 @@ export const parsedStatementSchema = z.object({
   totalAmount: z
     .union([z.number(), z.string()])
     .nullable()
-    .transform((v) =>
-      typeof v === "string" ? parseFloat(v.replace(/[^0-9.-]+/g, "")) : v,
-    ),
+    .transform((v) => (typeof v === "string" ? parseSignedAmount(v) : v)),
   rows: z.array(parsedStatementRowSchema),
 });
 export type ParsedStatement = z.infer<typeof parsedStatementSchema>;
@@ -165,11 +182,7 @@ async function callLLM(
 }
 
 export function parseNumber(val: string | undefined | null): number | null {
-  if (!val) return null;
-  const cleaned = val.replace(/[$,\s]/g, "").trim();
-  if (!cleaned || cleaned === "-" || cleaned === "N/A") return null;
-  const num = parseFloat(cleaned);
-  return isNaN(num) ? null : num;
+  return parseSignedAmount(val);
 }
 
 function classifyPaymentType(

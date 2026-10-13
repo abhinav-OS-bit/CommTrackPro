@@ -2,7 +2,12 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("../../env", () => ({ env: {} }));
 
-import { normalizeDate, parseNumber } from "./parser";
+import {
+  normalizeDate,
+  parseNumber,
+  parsedStatementRowSchema,
+  parsedStatementSchema,
+} from "./parser";
 
 describe("parseNumber", () => {
   it("parses plain numbers", () => {
@@ -27,8 +32,19 @@ describe("parseNumber", () => {
     expect(parseNumber("abc")).toBeNull();
   });
 
-  it.todo("BUG-002: parenthesised negatives like (1,234.56) should parse as -1234.56");
-  it.todo("BUG-002: trailing-minus negatives like 12.00- should parse as -12");
+  it.each([
+    ["(1,234.56)", -1234.56],
+    ["12.00-", -12],
+    ["-12", -12],
+    ["$(5.00)", -5],
+    ["($5.00)", -5],
+    ["$1,234.56", 1234.56],
+    ["1,234.56", 1234.56],
+    ["", null],
+    ["garbage", null],
+  ])("preserves sign: %j -> %j", (input, expected) => {
+    expect(parseNumber(input)).toBe(expected);
+  });
 });
 
 describe("normalizeDate", () => {
@@ -53,5 +69,64 @@ describe("normalizeDate", () => {
     expect(normalizeDate(null)).toBeNull();
     expect(normalizeDate("")).toBeNull();
     expect(normalizeDate("Jan 5 2026")).toBeNull();
+  });
+});
+
+describe("Zod amount transforms", () => {
+  const baseRow = {
+    rowIndex: 0,
+    policyNumber: "P1",
+    insuredName: null,
+    productType: null,
+    paymentType: null,
+    effectiveDate: null,
+    confidenceScore: 0.9,
+  };
+
+  it.each([
+    ["(1,234.56)", -1234.56],
+    ["12.00-", -12],
+    ["-12", -12],
+    ["$(5.00)", -5],
+    ["$1,234.56", 1234.56],
+    ["1,234.56", 1234.56],
+    [-7.5, -7.5],
+    [null, null],
+    ["garbage", null],
+  ])("row premium/commissionAmount %j -> %j", (input, expected) => {
+    const r = parsedStatementRowSchema.parse({
+      ...baseRow,
+      premium: input,
+      commissionAmount: input,
+    });
+    expect(r.premium).toBe(expected);
+    expect(r.commissionAmount).toBe(expected);
+  });
+
+  it("statement totalAmount keeps sign", () => {
+    const s = parsedStatementSchema.parse({
+      carrierName: null,
+      statementPeriod: null,
+      totalAmount: "(100.00)",
+      rows: [],
+    });
+    expect(s.totalAmount).toBe(-100);
+  });
+
+  it.each([
+    [0.5, 0.5],
+    [1.7, 1],
+    [-0.2, 0],
+    ["0.8", 0.8],
+    ["95", 1],
+    ["abc", 0],
+  ])("confidenceScore %j clamps to %j", (input, expected) => {
+    const r = parsedStatementRowSchema.parse({
+      ...baseRow,
+      premium: 1,
+      commissionAmount: 1,
+      confidenceScore: input,
+    });
+    expect(r.confidenceScore).toBe(expected);
   });
 });

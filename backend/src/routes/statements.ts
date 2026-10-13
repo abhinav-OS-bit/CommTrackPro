@@ -24,6 +24,7 @@ import { runBackground } from "../utils/background";
 import { sendStatementParsed } from "../lib/email";
 import { z } from "zod";
 import { validateRequest } from "../middleware/validate";
+import { normalizeStatementPeriod } from "../lib/statementPeriod";
 
 const router = Router();
 
@@ -383,6 +384,8 @@ async function processStatementAsync(
         ),
       ) / 100;
 
+    const detectedPeriod = normalizeStatementPeriod(parsed.statementPeriod);
+
     await prisma.statement.update({
       where: { id: statementId },
       data: {
@@ -390,6 +393,7 @@ async function processStatementAsync(
         totalRows: parsed.rows.length,
         totalAmount,
         carrierId: carrierId || null,
+        ...(detectedPeriod ? { statementPeriod: detectedPeriod } : {}),
       },
     });
 
@@ -931,6 +935,14 @@ router.post(
       }
       if (statement.parseStatus === "CONFIRMED") {
         res.status(409).json({ error: "Statement already confirmed" });
+        return;
+      }
+
+      if (
+        statement.statementPeriod &&
+        !normalizeStatementPeriod(statement.statementPeriod)
+      ) {
+        res.status(400).json({ error: "Invalid statement period" });
         return;
       }
 
