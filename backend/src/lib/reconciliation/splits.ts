@@ -110,20 +110,31 @@ export function applyRule(
   const total = new Prisma.Decimal(agencyCommission);
   let producerAmount: Prisma.Decimal;
 
+  // Work on the magnitude so rounding is symmetric for chargebacks (negative totals).
+  const sign = total.isNegative() ? -1 : 1;
+  const magnitude = total.abs();
+
   if (rule.splitType === "PERCENTAGE") {
-    producerAmount = total.times(
-      new Prisma.Decimal(rule.splitValue).dividedBy(100),
-    );
+    producerAmount = magnitude
+      .times(new Prisma.Decimal(rule.splitValue).dividedBy(100))
+      .toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
   } else {
-    // FLAT
-    producerAmount = new Prisma.Decimal(rule.splitValue);
+    // FLAT: producer bears at most the flat amount of a chargeback too
+    producerAmount = new Prisma.Decimal(rule.splitValue).toDecimalPlaces(
+      2,
+      Prisma.Decimal.ROUND_HALF_UP,
+    );
   }
 
   // Cap at total commission — producer can't receive more than agency got
-  if (producerAmount.greaterThan(total)) {
-    producerAmount = total;
+  if (producerAmount.greaterThan(magnitude)) {
+    producerAmount = magnitude;
   }
 
+  producerAmount = producerAmount.times(sign);
+  if (producerAmount.isZero()) producerAmount = new Prisma.Decimal(0); // avoid -0
+
+  // Remainder goes to the agency so producer + agency === total exactly
   const agencyNet = total.minus(producerAmount);
 
   return {
