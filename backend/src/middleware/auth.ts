@@ -17,6 +17,7 @@ declare global {
         agencyId: string;
         role: string;
         planTier: string;
+        isActive: boolean;
       };
     }
   }
@@ -139,7 +140,11 @@ export async function requireAuth(
   try {
     if (redis) {
       const cachedDbUser = await redis.get(`dbUser:${authId}`);
-      if (cachedDbUser) {
+      // Entries cached before isActive existed are ignored and re-fetched
+      if (
+        cachedDbUser &&
+        typeof (cachedDbUser as any).isActive === "boolean"
+      ) {
         req.dbUser = cachedDbUser as any;
       }
     }
@@ -155,6 +160,7 @@ export async function requireAuth(
           id: true,
           agencyId: true,
           role: true,
+          isActive: true,
           agency: { select: { planTier: true } },
         },
       });
@@ -165,6 +171,7 @@ export async function requireAuth(
           agencyId: dbUser.agencyId,
           role: dbUser.role,
           planTier: dbUser.agency.planTier,
+          isActive: dbUser.isActive,
         };
         if (redis) {
           redis
@@ -180,6 +187,11 @@ export async function requireAuth(
       // Non-fatal: log and continue, routes will handle missing dbUser
       console.error("[requireAuth] DB lookup failed:", err);
     }
+  }
+
+  if (req.dbUser && !req.dbUser.isActive) {
+    res.status(403).json({ error: "Account is deactivated" });
+    return;
   }
 
   next();
@@ -206,6 +218,7 @@ export function requireRole(...allowedRoles: string[]) {
             id: true,
             agencyId: true,
             role: true,
+            isActive: true,
             agency: { select: { planTier: true } },
           },
         });
@@ -220,15 +233,17 @@ export function requireRole(...allowedRoles: string[]) {
           agencyId: dbUser.agencyId,
           role: dbUser.role,
           planTier: dbUser.agency.planTier,
+          isActive: dbUser.isActive,
         };
       }
 
+      if (!req.dbUser.isActive) {
+        res.status(403).json({ error: "Account is deactivated" });
+        return;
+      }
+
       if (!allowedRoles.includes(req.dbUser.role)) {
-        res.status(403).json({
-          error: "Insufficient permissions",
-          required: allowedRoles,
-          current: req.dbUser.role,
-        });
+        res.status(403).json({ error: "Insufficient permissions" });
         return;
       }
 

@@ -133,6 +133,18 @@ router.post(
         return;
       }
 
+      // Verify producer belongs to agency
+      if (producerId) {
+        const producer = await prisma.producer.findFirst({
+          where: { id: producerId, agencyId: ctx.agencyId },
+          select: { id: true },
+        });
+        if (!producer) {
+          res.status(400).json({ error: "Invalid producerId" });
+          return;
+        }
+      }
+
       // Uniqueness check: (agencyId, carrierId, policyNumber)
       const duplicate = await prisma.policy.findUnique({
         where: {
@@ -276,6 +288,18 @@ router.patch(
 
       // carrierId and policyNumber are immutable
       const { carrierId: _c, policyNumber: _p, ...updateFields } = req.body;
+
+      // Verify producer belongs to agency
+      if (updateFields.producerId) {
+        const producer = await prisma.producer.findFirst({
+          where: { id: updateFields.producerId, agencyId: ctx.agencyId },
+          select: { id: true },
+        });
+        if (!producer) {
+          res.status(400).json({ error: "Invalid producerId" });
+          return;
+        }
+      }
 
       const data: Record<string, unknown> = {};
       if (updateFields.insuredName !== undefined)

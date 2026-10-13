@@ -379,6 +379,7 @@ router.post(
 router.delete(
   "/:id/schedule/:scheduleId",
   requireAuth,
+  requireRole("ADMIN"),
   async (
     req: Request<{ id: string; scheduleId: string }>,
     res: Response,

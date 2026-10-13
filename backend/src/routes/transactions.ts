@@ -1,5 +1,5 @@
 import { Router, Request, Response } from "express";
-import { requireAuth } from "../middleware/auth";
+import { requireAuth, requireRole } from "../middleware/auth";
 import prisma from "../lib/prisma";
 import { getAgencyContext } from "../utils/get-agency";
 import { calculateSplit } from "../lib/reconciliation/splits";
@@ -302,6 +302,7 @@ router.get(
 router.patch(
   "/:id",
   requireAuth,
+  requireRole("ADMIN", "PRODUCER"),
   validateRequest(updateTransactionSchema),
   async (req: Request, res: Response): Promise<void> => {
     try {
@@ -318,6 +319,18 @@ router.patch(
       }
 
       const { notes, producerId } = req.body;
+
+      // Verify producer belongs to agency
+      if (producerId) {
+        const producer = await prisma.producer.findFirst({
+          where: { id: producerId, agencyId: ctx.agencyId },
+          select: { id: true },
+        });
+        if (!producer) {
+          res.status(400).json({ error: "Invalid producerId" });
+          return;
+        }
+      }
 
       // Only notes and producerId are mutable
       const updateData: any = {};

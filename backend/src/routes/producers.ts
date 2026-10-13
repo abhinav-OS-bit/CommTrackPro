@@ -362,6 +362,7 @@ const createSplitRuleSchema = z.object({
 router.post(
   "/:id/split-rules",
   requireAuth,
+  requireRole("ADMIN"),
   validateRequest(createSplitRuleSchema),
   async (req: Request, res: Response): Promise<void> => {
     try {
@@ -421,6 +422,7 @@ router.post(
 router.delete(
   "/:id/split-rules/:ruleId",
   requireAuth,
+  requireRole("ADMIN"),
   async (req: Request, res: Response): Promise<void> => {
     try {
       const ctx = await getAgencyContext(req, res);
@@ -571,6 +573,7 @@ const sendStatementSchema = z.object({
 router.post(
   "/:id/statement/send",
   requireAuth,
+  requireRole("ADMIN"),
   validateRequest(sendStatementSchema),
   async (req: Request, res: Response): Promise<void> => {
     try {

@@ -2,7 +2,7 @@ import { Router, Request, Response, NextFunction } from "express";
 import multer from "multer";
 import { Ratelimit } from "@upstash/ratelimit";
 import { Redis } from "@upstash/redis";
-import { requireAuth } from "../middleware/auth";
+import { requireAuth, requireRole } from "../middleware/auth";
 import { requireActivePlan } from "../middleware/requireActivePlan";
 import prisma from "../lib/prisma";
 import { getAgencyContext } from "../utils/get-agency";
@@ -419,6 +419,7 @@ async function processStatementAsync(
 router.post(
   "/upload",
   requireAuth,
+  requireRole("ADMIN", "PRODUCER"),
   uploadLimiter, // Per-user rate limit: 10 uploads/hour (after requireAuth so user ID is available)
   upload.single("file"),
   async (req: Request, res: Response): Promise<void> => {
@@ -764,6 +765,7 @@ router.get(
 router.patch(
   "/:id/rows-batch",
   requireAuth,
+  requireRole("ADMIN", "PRODUCER"),
   validateRequest(batchUpdateStatementRowsSchema),
   async (req: Request, res: Response): Promise<void> => {
     try {
@@ -826,6 +828,7 @@ router.patch(
 router.patch(
   "/:id/rows/:rowId",
   requireAuth,
+  requireRole("ADMIN", "PRODUCER"),
   validateRequest(statementRowUpdateSchema),
   async (req: Request, res: Response): Promise<void> => {
     try {
@@ -912,6 +915,7 @@ router.patch(
 router.post(
   "/:id/confirm",
   requireAuth,
+  requireRole("ADMIN", "PRODUCER"),
   requireActivePlan,
   validateRequest(confirmStatementSchema),
   async (req: Request, res: Response): Promise<void> => {

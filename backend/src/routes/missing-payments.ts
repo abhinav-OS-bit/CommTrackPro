@@ -1,5 +1,5 @@
 import { Router, Request, Response } from "express";
-import { requireAuth } from "../middleware/auth";
+import { requireAuth, requireRole } from "../middleware/auth";
 import prisma from "../lib/prisma";
 import { getAgencyContext } from "../utils/get-agency";
 
@@ -141,6 +141,7 @@ router.get(
 router.patch(
   "/:id",
   requireAuth,
+  requireRole("ADMIN", "PRODUCER"),
   async (req: Request, res: Response): Promise<void> => {
     try {
       const ctx = await getAgencyContext(req, res);
