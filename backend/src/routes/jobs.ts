@@ -5,18 +5,9 @@ import { sendRenewalReminder, sendWeeklySummary } from "../lib/email";
 import { calculatePolicyYear } from "../lib/policyYear";
 
 import { env } from "../env";
+import { requireJobSecret } from "../middleware/jobAuth";
 
 const router = Router();
-
-/** Shared auth guard for cron endpoints. */
-function verifyCronSecret(req: Request, res: Response): boolean {
-  const secret = env.JOB_SECRET;
-  if (secret && req.headers["x-job-secret"] !== secret) {
-    res.status(401).json({ error: "Unauthorized" });
-    return false;
-  }
-  return true;
-}
 
 /**
  * GET /api/jobs/check-renewals
@@ -26,9 +17,8 @@ function verifyCronSecret(req: Request, res: Response): boolean {
  */
 router.get(
   "/check-renewals",
+  requireJobSecret,
   async (req: Request, res: Response): Promise<void> => {
-    if (!verifyCronSecret(req, res)) return;
-
     try {
       const now = new Date();
       // Compute the start/end of the day that is 7 days from now without
@@ -117,9 +107,8 @@ router.get(
  */
 router.get(
   "/weekly-summary",
+  requireJobSecret,
   async (req: Request, res: Response): Promise<void> => {
-    if (!verifyCronSecret(req, res)) return;
-
     try {
       const oneWeekAgo = new Date();
       oneWeekAgo.setDate(oneWeekAgo.getDate() - 7);
@@ -207,9 +196,8 @@ router.get(
  */
 router.get(
   "/update-policy-years",
+  requireJobSecret,
   async (req: Request, res: Response): Promise<void> => {
-    if (!verifyCronSecret(req, res)) return;
-
     try {
       let updatedCount = 0;
       let processedCount = 0;
@@ -270,9 +258,8 @@ router.get(
  */
 router.get(
   "/keep-alive",
+  requireJobSecret,
   async (req: Request, res: Response): Promise<void> => {
-    if (!verifyCronSecret(req, res)) return;
-
     try {
       // 1. Ping PostgreSQL (Supabase)
       await prisma.$queryRaw`SELECT 1`;
