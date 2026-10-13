@@ -232,7 +232,7 @@ describe("POST /:id/confirm", () => {
     expect(db.$transaction).not.toHaveBeenCalled();
   });
 
-  it("returns 400 for a non-string body carrierId (validateRequest does not type-check it)", async () => {
+  it("returns 400 for a non-string body carrierId (handler guard behind validateRequest)", async () => {
     const res = await call("post", "/:id/confirm", {
       params: { id: "s1" },
       body: { carrierId: { not: "x" } },

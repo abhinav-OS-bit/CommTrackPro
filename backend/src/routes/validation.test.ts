@@ -44,13 +44,12 @@ vi.mock("../lib/reconciliation/splits", () => ({
   calculateSplitSync: vi.fn(),
 }));
 vi.mock("../utils/background", () => ({ runBackground: vi.fn() }));
+vi.mock("@lemonsqueezy/lemonsqueezy.js", () => ({
+  lemonSqueezySetup: () => {},
+}));
 
-import auth from "./auth";
-import onboarding from "./onboarding";
-import policies from "./policies";
-import producers from "./producers";
+import apiRouter from "./index";
 import statements from "./statements";
-import team from "./team";
 import transactions from "./transactions";
 import { assertRequestSchemaShape } from "../middleware/validate";
 
@@ -135,6 +134,18 @@ describe("PATCH /statements/:id/rows-batch validation", () => {
     expect(db.statementRow.updateMany).toHaveBeenCalledWith({
       where: { id: { in: ["r1", "r2"] }, statementId: "s1" },
       data: { reviewStatus: "SKIPPED" },
+    });
+  });
+
+  it("normalizes empty carrierId/matchedPolicyId to null like the single-row PATCH", async () => {
+    const res = await run(statements, "patch", "/:id/rows-batch", {
+      params,
+      body: { rowIds: ["r1", "r2"], data: { carrierId: "", matchedPolicyId: "" } },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(db.statementRow.updateMany).toHaveBeenCalledWith({
+      where: { id: { in: ["r1", "r2"] }, statementId: "s1" },
+      data: { carrierId: null, matchedPolicyId: null },
     });
   });
 
@@ -258,22 +269,29 @@ describe("PATCH /transactions/:id validation", () => {
 // ─── Schema shape guard (all routers) ────────────────────────────────────────
 
 describe("validateRequest schema shape", () => {
-  const routers = { auth, onboarding, policies, producers, statements, team, transactions };
-
-  it("every validateRequest schema only has body/query/params keys", () => {
-    let found = 0;
-    for (const [name, router] of Object.entries(routers)) {
-      for (const layer of (router as any).stack) {
-        for (const { handle } of layer.route?.stack ?? []) {
+  // Walks the aggregate /api router so every mounted router is loaded and checked
+  function collectSchemas(router: any, prefix = "", out: [string, any][] = []) {
+    for (const layer of router.stack) {
+      if (layer.route) {
+        for (const { handle } of layer.route.stack) {
           if (!handle.requestSchema) continue;
-          found++;
-          const where = `${name} ${Object.keys(layer.route.methods)[0]} ${layer.route.path}`;
-          expect(() => assertRequestSchemaShape(handle.requestSchema), where).not.toThrow();
+          const method = Object.keys(layer.route.methods)[0];
+          out.push([`${method} ${prefix}${layer.route.path}`, handle.requestSchema]);
         }
+      } else if (layer.handle?.stack) {
+        collectSchemas(layer.handle, `${prefix}${layer.regexp?.source ?? ""}`, out);
       }
     }
-    // One per validateRequest( call site in backend/src/routes
-    expect(found).toBe(15);
+    return out;
+  }
+
+  it("every validateRequest schema only has body/query/params keys", () => {
+    const schemas = collectSchemas(apiRouter);
+    // At least one per validateRequest( call site in backend/src/routes today
+    expect(schemas.length).toBeGreaterThanOrEqual(15);
+    for (const [where, schema] of schemas) {
+      expect(() => assertRequestSchemaShape(schema), where).not.toThrow();
+    }
   });
 
   it("assertRequestSchemaShape rejects an unwrapped schema", async () => {

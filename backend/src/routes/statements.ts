@@ -868,6 +868,11 @@ router.patch(
           updateData[key] = data[key];
         }
       }
+      // Same "" → null clearing as the single-row PATCH (avoids FK errors)
+      if (updateData.matchedPolicyId !== undefined)
+        updateData.matchedPolicyId = updateData.matchedPolicyId || null;
+      if (updateData.carrierId !== undefined)
+        updateData.carrierId = updateData.carrierId || null;
 
       await prisma.statementRow.updateMany({
         where: {
