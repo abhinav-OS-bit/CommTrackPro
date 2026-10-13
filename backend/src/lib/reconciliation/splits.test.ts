@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("../prisma", () => ({ default: {}, prisma: {} }));
 
+import { Prisma } from "@prisma/client";
 import { applyRule } from "./splits";
 
 describe("applyRule", () => {
@@ -35,5 +36,49 @@ describe("applyRule", () => {
     expect(r).toEqual({ producerAmount: 10, agencyNet: 90 });
   });
 
-  it.todo("BUG-008: split rounding should not lose or gain a cent (producer + agency === total)");
+});
+
+// ─── BUG-008 / CT-005: rounding + sign-aware splits ───
+
+const pct = (v: number) => [{ splitType: "PERCENTAGE", splitValue: v }];
+const flat = (v: number) => [{ splitType: "FLAT", splitValue: v }];
+
+describe("applyRule rounding and signs (BUG-008)", () => {
+  const cases: Array<[string, any[], number, number, number]> = [
+    // name, rules, total, producer, agency
+    ["0.01 @ 50% (no cent created)", pct(50), 0.01, 0.01, 0],
+    ["0.03 @ 33.33%", pct(33.33), 0.03, 0.01, 0.02],
+    ["100.00 @ 12.5%", pct(12.5), 100, 12.5, 87.5],
+    ["zero total, percentage", pct(50), 0, 0, 0],
+    ["zero total, flat", flat(25), 0, 0, 0],
+    ["100% rate", pct(100), 33.33, 33.33, 0],
+    ["0% rate", pct(0), 33.33, 0, 33.33],
+    ["flat > total", flat(500), 100, 100, 0],
+    ["flat < total", flat(25), 100, 25, 75],
+    ["negative 0.01 @ 50% mirrors positive", pct(50), -0.01, -0.01, 0],
+    ["negative percentage", pct(40), -200, -80, -120],
+    ["negative 100% rate", pct(100), -50, -50, 0],
+    ["negative flat < |total|: producer bears flat only", flat(25), -100, -25, -75],
+    ["negative flat > |total|: capped at chargeback", flat(500), -100, -100, 0],
+  ];
+
+  it.each(cases)("%s", (_n, rules, total, producer, agency) => {
+    const r = applyRule(rules, total);
+    expect(r.producerAmount).toBe(producer);
+    expect(r.agencyNet).toBe(agency);
+  });
+
+  it("keeps producer + agency === total for many totals x rates", () => {
+    const rates = [0, 0.01, 1, 12.5, 25, 33.33, 33.333, 50, 66.67, 99.99, 100];
+    for (let cents = -2500; cents <= 2500; cents += 7) {
+      const total = cents / 100;
+      for (const rate of rates) {
+        for (const rules of [pct(rate), flat(rate)]) {
+          const r = applyRule(rules, total);
+          const sum = new Prisma.Decimal(r.producerAmount).plus(r.agencyNet);
+          expect(sum.equals(new Prisma.Decimal(total))).toBe(true);
+        }
+      }
+    }
+  });
 });
