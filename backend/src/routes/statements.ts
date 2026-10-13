@@ -24,6 +24,14 @@ import { runBackground } from "../utils/background";
 import { sendStatementParsed } from "../lib/email";
 import { z } from "zod";
 import { validateRequest } from "../middleware/validate";
+import { resolveProducerIdInput as resolveIdInput } from "../utils/producer-id";
+import {
+  ConfirmConflictError,
+  assertConfirmable,
+  claimStatementForConfirm,
+  findForeignCarrierIds,
+  findInvalidRowReference,
+} from "../lib/statements/confirm";
 
 const router = Router();
 
@@ -476,6 +484,16 @@ router.post(
       const carrierId = metadataResult.data.carrierId || null;
       const statementPeriod = metadataResult.data.statementPeriod || null;
 
+      // Verify carrier belongs to this agency (BUG-005)
+      if (
+        carrierId &&
+        (await findForeignCarrierIds(prisma, ctx.agencyId, [carrierId]))
+          .length > 0
+      ) {
+        res.status(400).json({ error: "Invalid carrierId" });
+        return;
+      }
+
       // Create Statement record with PENDING status
       const statement = await prisma.statement.create({
         data: {
@@ -724,7 +742,7 @@ router.get(
       const matchedPolicies =
         matchedIds.length > 0
           ? await prisma.policy.findMany({
-              where: { id: { in: matchedIds } },
+              where: { id: { in: matchedIds }, agencyId: ctx.agencyId },
               select: { id: true, policyNumber: true, insuredName: true },
             })
           : [];
@@ -785,6 +803,16 @@ router.patch(
       }
       if (statement.parseStatus === "CONFIRMED") {
         res.status(409).json({ error: "Statement already confirmed" });
+        return;
+      }
+
+      // Verify client-supplied IDs belong to this agency (BUG-005)
+      const invalidRef = await findInvalidRowReference(prisma, ctx.agencyId, {
+        matchedPolicyId: data?.matchedPolicyId,
+        carrierId: data?.carrierId,
+      });
+      if (invalidRef) {
+        res.status(400).json({ error: invalidRef });
         return;
       }
 
@@ -872,6 +900,16 @@ router.patch(
         reviewStatus,
       } = req.body;
 
+      // Verify client-supplied IDs belong to this agency (BUG-005)
+      const invalidRef = await findInvalidRowReference(prisma, ctx.agencyId, {
+        matchedPolicyId,
+        carrierId,
+      });
+      if (invalidRef) {
+        res.status(400).json({ error: invalidRef });
+        return;
+      }
+
       // If any financial field changed, mark as CORRECTED
       const financialChanged =
         parsedPremium !== undefined ||
@@ -933,17 +971,28 @@ router.post(
         res.status(404).json({ error: "Not found" });
         return;
       }
-      if (statement.parseStatus === "CONFIRMED") {
-        res.status(409).json({ error: "Statement already confirmed" });
+      // Only NEEDS_REVIEW is confirmable; re-checked atomically by the claim
+      // inside the transaction below (throws ConfirmConflictError → 409).
+      assertConfirmable(statement.parseStatus);
+
+      // Verify provided carrier belongs to this agency (BUG-005)
+      const carrierInput = resolveIdInput(providedCarrierId);
+      if (
+        carrierInput.kind === "invalid" ||
+        (carrierInput.kind === "check" &&
+          (await findForeignCarrierIds(prisma, ctx.agencyId, [carrierInput.id]))
+            .length > 0)
+      ) {
+        res.status(400).json({ error: "Invalid carrierId" });
         return;
       }
 
-      // Update statement carrier if provided
-      if (!statement.carrierId && providedCarrierId) {
-        await prisma.statement.update({
-          where: { id: statementId },
-          data: { carrierId: providedCarrierId },
-        });
+      // Update statement carrier if provided — persisted inside the confirm
+      // transaction; reflected locally so row carrier checks below see it.
+      const carrierUpdate: { carrierId?: string } = {};
+      if (!statement.carrierId && carrierInput.kind === "check") {
+        carrierUpdate.carrierId = carrierInput.id;
+        statement.carrierId = carrierInput.id;
       }
 
       const rows = await prisma.statementRow.findMany({
@@ -959,7 +1008,7 @@ router.post(
       const policies =
         matchedPolicyIds.length > 0
           ? await prisma.policy.findMany({
-              where: { id: { in: matchedPolicyIds } },
+              where: { id: { in: matchedPolicyIds }, agencyId: ctx.agencyId },
               select: { id: true, carrierId: true, producerId: true },
             })
           : [];
@@ -1002,6 +1051,13 @@ router.post(
         const matchedPolicy = row.matchedPolicyId
           ? policyLookup.get(row.matchedPolicyId)
           : null;
+        if (row.matchedPolicyId && !matchedPolicy) {
+          // Foreign or deleted policy — never post against it (BUG-005)
+          res.status(400).json({
+            error: `Row ${row.rowIndex + 1} is matched to an unknown policy.`,
+          });
+          return;
+        }
         const rowCarrierId =
           row.carrierId || matchedPolicy?.carrierId || statement.carrierId;
 
@@ -1057,54 +1113,61 @@ router.post(
         totalAmount += agencyCommission;
       }
 
-      // ── Persist everything in one database transaction (Sequential Array) ────
+      // Every carrier we post against must belong to this agency (BUG-005)
+      if (
+        (
+          await findForeignCarrierIds(prisma, ctx.agencyId, [
+            ...uniqueCarrierIds,
+          ])
+        ).length > 0
+      ) {
+        res.status(400).json({ error: "Invalid carrierId" });
+        return;
+      }
+
+      // ── Persist everything in one database transaction (Interactive) ────────
       const skippedCount = await prisma.statementRow.count({
         where: { statementId, reviewStatus: "SKIPPED" },
       });
 
-      const ops: any[] = [];
+      await prisma.$transaction(
+        async (tx) => {
+          // 0. Atomic claim (ADR-003) — FIRST write. If another confirm won the
+          //    race this throws ConfirmConflictError and the whole tx rolls back.
+          await claimStatementForConfirm(tx, {
+            id: statementId,
+            agencyId: ctx.agencyId,
+            data: {
+              ...carrierUpdate,
+              confirmedRows: transactionsCreated,
+              skippedRows: skippedCount,
+            },
+          });
 
-      // 1. Bulk create transactions (ONE query)
-      if (transactionsToCreate.length > 0) {
-        ops.push(
-          prisma.commissionTransaction.createMany({
-            data: transactionsToCreate,
-          }),
-        );
-      }
+          // 1. Bulk create transactions (ONE query)
+          if (transactionsToCreate.length > 0) {
+            await tx.commissionTransaction.createMany({
+              data: transactionsToCreate,
+            });
+          }
 
-      // 2. Bulk-link each StatementRow to its transactionId using iterative updates inside the transaction
-      if (rowToTxMapping.length > 0) {
-        for (const { rowId, txId } of rowToTxMapping) {
-          ops.push(
-            prisma.statementRow.update({
+          // 2. Bulk-link each StatementRow to its transactionId using iterative updates inside the transaction
+          for (const { rowId, txId } of rowToTxMapping) {
+            await tx.statementRow.update({
               where: { id: rowId },
               data: { transactionId: txId },
-            }),
-          );
-        }
-      }
+            });
+          }
 
-      // 3. Bulk-mark non-skipped rows as CONFIRMED
-      ops.push(
-        prisma.statementRow.updateMany({
-          where: { statementId, reviewStatus: { not: "SKIPPED" } },
-          data: { reviewStatus: "CONFIRMED" },
-        }),
+          // 3. Bulk-mark non-skipped rows as CONFIRMED
+          await tx.statementRow.updateMany({
+            where: { statementId, reviewStatus: { not: "SKIPPED" } },
+            data: { reviewStatus: "CONFIRMED" },
+          });
+        },
+        // Large statements link rows one by one — allow more than the 5s default
+        { maxWait: 10_000, timeout: 30_000 },
       );
-
-      ops.push(
-        prisma.statement.update({
-          where: { id: statementId },
-          data: {
-            parseStatus: "CONFIRMED",
-            confirmedRows: transactionsCreated,
-            skippedRows: skippedCount,
-          },
-        }),
-      );
-
-      await prisma.$transaction(ops);
 
       // 3. Run reconciliation for each unique carrier in parallel
       let missingPaymentsFound = 0;
@@ -1148,6 +1211,10 @@ router.post(
         missingPaymentsFound,
       });
     } catch (err) {
+      if (err instanceof ConfirmConflictError) {
+        res.status(409).json({ error: err.message });
+        return;
+      }
       console.error("[POST /api/statements/:id/confirm]", err);
       res.status(500).json({ error: "Internal server error" });
     }
