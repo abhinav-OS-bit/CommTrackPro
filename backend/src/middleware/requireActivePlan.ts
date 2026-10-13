@@ -1,5 +1,5 @@
-import { Request, Response, NextFunction } from 'express';
-import prisma from '../lib/prisma';
+import { Request, Response, NextFunction } from "express";
+import prisma from "../lib/prisma";
 
 /**
  * Middleware: blocks write operations for agencies whose trial has expired.
@@ -12,7 +12,7 @@ import prisma from '../lib/prisma';
 export async function requireActivePlan(
   req: Request,
   res: Response,
-  next: NextFunction
+  next: NextFunction,
 ): Promise<void> {
   try {
     // If requireRole already ran, use cached dbUser
@@ -26,7 +26,7 @@ export async function requireActivePlan(
         select: { agencyId: true },
       });
       if (!dbUser) {
-        res.status(404).json({ error: 'User not found' });
+        res.status(404).json({ error: "User not found" });
         return;
       }
       agencyId = dbUser.agencyId;
@@ -38,17 +38,17 @@ export async function requireActivePlan(
     });
 
     if (!agency) {
-      res.status(404).json({ error: 'Agency not found' });
+      res.status(404).json({ error: "Agency not found" });
       return;
     }
 
-    if (agency.planTier === 'TRIAL' && agency.trialEndsAt) {
+    if (agency.planTier === "TRIAL" && agency.trialEndsAt) {
       const now = new Date();
       if (now > agency.trialEndsAt) {
         res.status(403).json({
-          error: 'Trial expired',
-          message: 'Your free trial has ended. Please upgrade to continue.',
-          upgradeUrl: '/settings/billing',
+          error: "Trial expired",
+          message: "Your free trial has ended. Please upgrade to continue.",
+          upgradeUrl: "/settings/billing",
         });
         return;
       }
@@ -56,7 +56,7 @@ export async function requireActivePlan(
 
     next();
   } catch (err) {
-    console.error('[requireActivePlan]', err);
-    res.status(500).json({ error: 'Internal server error' });
+    console.error("[requireActivePlan]", err);
+    res.status(500).json({ error: "Internal server error" });
   }
 }

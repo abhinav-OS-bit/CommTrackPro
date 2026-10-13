@@ -1,4 +1,5 @@
-import prisma from '../prisma';
+import prisma from "../prisma";
+import { Prisma } from "@prisma/client";
 
 /**
  * Synchronous split calculation when rules are already loaded in memory.
@@ -9,7 +10,7 @@ export function calculateSplitSync(
   policyId: string | null,
   producerId: string | null,
   agencyCommission: number,
-  preloadedRules: any[]
+  preloadedRules: any[],
 ): { producerAmount: number; agencyNet: number } {
   if (!producerId) {
     return { producerAmount: 0, agencyNet: agencyCommission };
@@ -20,10 +21,11 @@ export function calculateSplitSync(
     // Enforce producer match as a fallback in case the caller didn't pre-filter
     if (r.producerId !== producerId) return false;
 
-    const matchesPolicy = policyId && r.carrierId === carrierId && r.policyId === policyId;
+    const matchesPolicy =
+      policyId && r.carrierId === carrierId && r.policyId === policyId;
     const matchesCarrier = r.carrierId === carrierId && !r.policyId;
     const matchesGlobal = !r.carrierId && !r.policyId;
-    
+
     return matchesPolicy || matchesCarrier || matchesGlobal;
   });
 
@@ -57,7 +59,7 @@ export async function calculateSplit(
   policyId: string | null,
   producerId: string | null,
   agencyCommission: number,
-  preloadedRules?: any[]
+  preloadedRules?: any[],
 ): Promise<{ producerAmount: number; agencyNet: number }> {
   // If no producer, agency keeps everything
   if (!producerId) {
@@ -66,7 +68,13 @@ export async function calculateSplit(
 
   // Fast path: delegate to sync variant when rules are preloaded
   if (preloadedRules) {
-    return calculateSplitSync(carrierId, policyId, producerId, agencyCommission, preloadedRules);
+    return calculateSplitSync(
+      carrierId,
+      policyId,
+      producerId,
+      agencyCommission,
+      preloadedRules,
+    );
   }
 
   const rules = await prisma.splitRule.findMany({
@@ -80,9 +88,9 @@ export async function calculateSplit(
       ],
     },
     orderBy: [
-      { policyId: 'asc' }, // non-null (specific) sorts before null (general)
-      { carrierId: 'asc' },
-      { priority: 'desc' },
+      { policyId: "asc" }, // non-null (specific) sorts before null (general)
+      { carrierId: "asc" },
+      { priority: "desc" },
     ],
   });
 
@@ -92,27 +100,34 @@ export async function calculateSplit(
 /** Shared logic: pick the best-matching rule and compute the split amounts. */
 function applyRule(
   rules: any[],
-  agencyCommission: number
+  agencyCommission: number,
 ): { producerAmount: number; agencyNet: number } {
   if (!rules.length) {
     return { producerAmount: 0, agencyNet: agencyCommission };
   }
 
   const rule = rules[0];
+  const total = new Prisma.Decimal(agencyCommission);
+  let producerAmount: Prisma.Decimal;
 
-  let producerAmount: number;
-  if (rule.splitType === 'PERCENTAGE') {
-    producerAmount = agencyCommission * (Number(rule.splitValue) / 100);
+  if (rule.splitType === "PERCENTAGE") {
+    producerAmount = total.times(
+      new Prisma.Decimal(rule.splitValue).dividedBy(100),
+    );
   } else {
     // FLAT
-    producerAmount = Number(rule.splitValue);
+    producerAmount = new Prisma.Decimal(rule.splitValue);
   }
 
   // Cap at total commission — producer can't receive more than agency got
-  producerAmount = Math.min(producerAmount, agencyCommission);
+  if (producerAmount.greaterThan(total)) {
+    producerAmount = total;
+  }
+
+  const agencyNet = total.minus(producerAmount);
 
   return {
-    producerAmount: Math.round(producerAmount * 100) / 100,
-    agencyNet: Math.round((agencyCommission - producerAmount) * 100) / 100,
+    producerAmount: producerAmount.toDecimalPlaces(2).toNumber(),
+    agencyNet: agencyNet.toDecimalPlaces(2).toNumber(),
   };
 }

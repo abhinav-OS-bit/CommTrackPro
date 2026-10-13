@@ -15,13 +15,13 @@
 │  `npm run dev` → concurrently runs both                             │
 ├────────────────────────────┬────────────────────────────────────────┤
 │        frontend/           │           backend/                     │
-│  Next.js 16 (App Router)   │  Express 4 + TypeScript               │
-│  React 19, TailwindCSS v4  │  Prisma ORM → PostgreSQL (Supabase)   │
-│  shadcn/ui (Radix + CVA)   │  Supabase Auth (JWT)                  │
-│  TanStack React Query v5   │  AI: Gemini / OpenAI (configurable)   │
+│  Next.js 16 (App Router)   │  Express 4 + TypeScript                │
+│  React 19, TailwindCSS v4  │  Prisma ORM → PostgreSQL (Supabase)    │
+│  shadcn/ui (Radix + CVA)   │  Supabase Auth (JWT)                   │
+│  TanStack React Query v5   │  AI: Gemini / OpenAI (configurable)    │
 │  Zustand (client state)    │  Resend (email), LemonSqueezy (billing)│
-│  Recharts (charts)         │  Upstash Redis (token/session cache)  │
-│  Turbopack (dev server)    │  Vercel (deployment + crons)          │
+│  Recharts (charts)         │  Upstash Redis (token/session cache)   │
+│  Turbopack (dev server)    │  Vercel (deployment + crons)           │
 └────────────────────────────┴────────────────────────────────────────┘
 ```
 

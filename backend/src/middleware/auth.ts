@@ -1,6 +1,6 @@
-import jwt from 'jsonwebtoken';
-import { Request, Response, NextFunction } from 'express';
-import prisma from '../lib/prisma';
+import jwt from "jsonwebtoken";
+import { Request, Response, NextFunction } from "express";
+import prisma from "../lib/prisma";
 
 // Augment Express Request to carry the authenticated user
 declare global {
@@ -22,17 +22,17 @@ declare global {
   }
 }
 
-import { env } from '../env';
+import { env } from "../env";
 
 const SUPABASE_URL = env.SUPABASE_URL;
-const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY || env.SUPABASE_SERVICE_ROLE_KEY;
+const SUPABASE_ANON_KEY = env.SUPABASE_ANON_KEY;
 if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
-  console.error('❌ SUPABASE_URL or SUPABASE_ANON_KEY is not set.');
+  console.error("❌ SUPABASE_URL or SUPABASE_ANON_KEY is not set.");
 }
-import { createClient } from '@supabase/supabase-js';
+import { createClient } from "@supabase/supabase-js";
 const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
-import { Redis } from '@upstash/redis';
+import { Redis } from "@upstash/redis";
 
 // ── Redis Cache Initialization ──────────────────────────────────────────────
 let redis: Redis | null = null;
@@ -42,7 +42,9 @@ if (env.UPSTASH_REDIS_REST_URL && env.UPSTASH_REDIS_REST_TOKEN) {
     token: env.UPSTASH_REDIS_REST_TOKEN,
   });
 } else {
-  console.warn('⚠️ UPSTASH_REDIS_REST_URL or UPSTASH_REDIS_REST_TOKEN not set. Redis caching is disabled.');
+  console.warn(
+    "⚠️ UPSTASH_REDIS_REST_URL or UPSTASH_REDIS_REST_TOKEN not set. Redis caching is disabled.",
+  );
 }
 
 const TOKEN_CACHE_TTL_SEC = 10 * 60; // 10 minutes
@@ -50,11 +52,11 @@ const DB_USER_CACHE_TTL_SEC = 5 * 60; // 5 minutes
 
 /**
  * Middleware: verify Supabase JWT signature (HS256) and extract user info.
- * 
+ *
  * Security: jwt.verify() checks the HMAC-SHA256 signature against the
  * Supabase JWT secret. A forged token with a fake `sub` will be rejected
  * because the attacker cannot produce a valid signature without the secret.
- * 
+ *
  * Performance: Verified payloads are cached in memory keyed by the raw
  * token string. Repeat requests with the same token hit the cache (O(1))
  * and skip re-verification entirely. Only the first request with a new
@@ -63,21 +65,24 @@ const DB_USER_CACHE_TTL_SEC = 5 * 60; // 5 minutes
 export async function requireAuth(
   req: Request,
   res: Response,
-  next: NextFunction
+  next: NextFunction,
 ): Promise<void> {
   if (!SUPABASE_URL) {
-    res.status(500).json({ error: 'Server misconfigured: Supabase URL not set' });
+    res
+      .status(500)
+      .json({ error: "Server misconfigured: Supabase URL not set" });
     return;
   }
 
-  const header = req.headers['authorization'];
-  if (!header || !header.startsWith('Bearer ')) {
-    res.status(401).json({ error: 'Missing or malformed Authorization header' });
+  const header = req.headers["authorization"];
+  if (!header || !header.startsWith("Bearer ")) {
+    res
+      .status(401)
+      .json({ error: "Missing or malformed Authorization header" });
     return;
   }
 
   const token = header.slice(7);
-  console.error('[requireAuth] DEBUG Token received:', token);
 
   // 1. Verify the JWT — check cache first, then cryptographically verify
   let payload: any;
@@ -90,16 +95,16 @@ export async function requireAuth(
       }
     }
   } catch (err) {
-    console.error('[requireAuth] Redis token cache error:', err);
+    console.error("[requireAuth] Redis token cache error:", err);
   }
 
   if (!payload) {
     try {
       const { data, error } = await supabase.auth.getUser(token);
       if (error || !data.user) {
-        throw new Error(error?.message || 'Invalid token');
+        throw new Error(error?.message || "Invalid token");
       }
-      
+
       payload = {
         sub: data.user.id,
         email: data.user.email,
@@ -108,13 +113,15 @@ export async function requireAuth(
 
       // Cache the verified payload so we don't re-verify on every request
       if (redis) {
-        redis.set(`token_v2:${token}`, payload, { ex: TOKEN_CACHE_TTL_SEC }).catch(err => {
-          console.error('[requireAuth] Redis set token error:', err);
-        });
+        redis
+          .set(`token_v2:${token}`, payload, { ex: TOKEN_CACHE_TTL_SEC })
+          .catch((err) => {
+            console.error("[requireAuth] Redis set token error:", err);
+          });
       }
     } catch (err: any) {
-      console.error('[requireAuth] Invalid token:', err.message);
-      res.status(401).json({ error: 'Invalid token' });
+      console.error("[requireAuth] Invalid token:", err.message);
+      res.status(401).json({ error: "Invalid token" });
       return;
     }
   }
@@ -128,7 +135,7 @@ export async function requireAuth(
   // 2. Pre-fetch and cache DB user (agencyId, role, planTier) to avoid
   //    getAgencyContext() and requireRole() making separate DB queries.
   const authId = payload.sub;
-  
+
   try {
     if (redis) {
       const cachedDbUser = await redis.get(`dbUser:${authId}`);
@@ -137,7 +144,7 @@ export async function requireAuth(
       }
     }
   } catch (err) {
-    console.error('[requireAuth] Redis dbUser cache error:', err);
+    console.error("[requireAuth] Redis dbUser cache error:", err);
   }
 
   if (!req.dbUser) {
@@ -160,16 +167,18 @@ export async function requireAuth(
           planTier: dbUser.agency.planTier,
         };
         if (redis) {
-          redis.set(`dbUser:${authId}`, userData, { ex: DB_USER_CACHE_TTL_SEC }).catch(err => {
-            console.error('[requireAuth] Redis set dbUser error:', err);
-          });
+          redis
+            .set(`dbUser:${authId}`, userData, { ex: DB_USER_CACHE_TTL_SEC })
+            .catch((err) => {
+              console.error("[requireAuth] Redis set dbUser error:", err);
+            });
         }
         req.dbUser = userData;
       }
       // If user not found in DB, don't block — let individual routes handle it
     } catch (err) {
       // Non-fatal: log and continue, routes will handle missing dbUser
-      console.error('[requireAuth] DB lookup failed:', err);
+      console.error("[requireAuth] DB lookup failed:", err);
     }
   }
 
@@ -182,7 +191,11 @@ export async function requireAuth(
  * Also attaches req.dbUser for downstream convenience.
  */
 export function requireRole(...allowedRoles: string[]) {
-  return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  return async (
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<void> => {
     try {
       // dbUser is already set by requireAuth — no DB query needed
       if (!req.dbUser) {
@@ -198,7 +211,7 @@ export function requireRole(...allowedRoles: string[]) {
         });
 
         if (!dbUser) {
-          res.status(404).json({ error: 'User not found' });
+          res.status(404).json({ error: "User not found" });
           return;
         }
 
@@ -212,7 +225,7 @@ export function requireRole(...allowedRoles: string[]) {
 
       if (!allowedRoles.includes(req.dbUser.role)) {
         res.status(403).json({
-          error: 'Insufficient permissions',
+          error: "Insufficient permissions",
           required: allowedRoles,
           current: req.dbUser.role,
         });
@@ -221,8 +234,8 @@ export function requireRole(...allowedRoles: string[]) {
 
       next();
     } catch (err) {
-      console.error('[requireRole]', err);
-      res.status(500).json({ error: 'Internal server error' });
+      console.error("[requireRole]", err);
+      res.status(500).json({ error: "Internal server error" });
     }
   };
 }
@@ -236,7 +249,10 @@ export async function invalidateUserCache(authId: string): Promise<void> {
     try {
       await redis.del(`dbUser:${authId}`);
     } catch (err) {
-      console.error(`[invalidateUserCache] Failed to invalidate cache for ${authId}:`, err);
+      console.error(
+        `[invalidateUserCache] Failed to invalidate cache for ${authId}:`,
+        err,
+      );
     }
   }
 }

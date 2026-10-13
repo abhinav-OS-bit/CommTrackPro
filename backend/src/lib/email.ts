@@ -1,9 +1,18 @@
-import { Resend } from 'resend';
-import { env } from '../env';
+import { Resend } from "resend";
+import { env } from "../env";
 
 const resend = new Resend(env.RESEND_API_KEY);
 const fromEmail = env.RESEND_FROM_EMAIL;
 const frontendUrl = env.FRONTEND_URL;
+
+function escapeHtml(unsafe: string): string {
+  return unsafe
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#039;");
+}
 
 /**
  * Sends a weekly summary email to an agency's admin users.
@@ -15,13 +24,13 @@ export async function sendWeeklySummary(
     missingCount: number;
     missingTotal: number;
     newPolicies: number;
-  }
+  },
 ) {
   try {
     await resend.emails.send({
       from: `CommiFlow <${fromEmail}>`,
       to: email,
-      subject: 'Your Weekly Commission Summary',
+      subject: "Your Weekly Commission Summary",
       html: `
         <h1>Weekly Summary</h1>
         <p>Here is how your agency performed this week:</p>
@@ -34,7 +43,7 @@ export async function sendWeeklySummary(
       `,
     });
   } catch (err) {
-    console.error('[Email Service] Failed to send weekly summary', err);
+    console.error("[Email Service] Failed to send weekly summary", err);
   }
 }
 
@@ -48,7 +57,7 @@ export async function sendRenewalReminder(
     policyNumber: string;
     renewalDate: Date;
     carrierName: string;
-  }
+  },
 ) {
   try {
     await resend.emails.send({
@@ -59,16 +68,16 @@ export async function sendRenewalReminder(
         <h1>Renewal Reminder</h1>
         <p>The following policy is set to renew on <strong>${policy.renewalDate.toLocaleDateString()}</strong>:</p>
         <ul>
-          <li><strong>Insured:</strong> ${policy.insuredName}</li>
-          <li><strong>Policy #:</strong> ${policy.policyNumber}</li>
-          <li><strong>Carrier:</strong> ${policy.carrierName}</li>
+          <li><strong>Insured:</strong> ${escapeHtml(policy.insuredName)}</li>
+          <li><strong>Policy #:</strong> ${escapeHtml(policy.policyNumber)}</li>
+          <li><strong>Carrier:</strong> ${escapeHtml(policy.carrierName)}</li>
         </ul>
         <p>Please reach out to the client to ensure coverage remains active.</p>
         <p><a href="${frontendUrl}/policies">Manage Policies</a></p>
       `,
     });
   } catch (err) {
-    console.error('[Email Service] Failed to send renewal reminder', err);
+    console.error("[Email Service] Failed to send renewal reminder", err);
   }
 }
 
@@ -82,7 +91,7 @@ export async function sendStatementParsed(
     rowCount: number;
     carrierName: string;
     totalAmount: number;
-  }
+  },
 ) {
   try {
     await resend.emails.send({
@@ -93,8 +102,8 @@ export async function sendStatementParsed(
         <h1>Statement Processed Successfully</h1>
         <p>Your carrier statement has been parsed and is ready for review:</p>
         <ul>
-          <li><strong>File:</strong> ${data.fileName}</li>
-          <li><strong>Carrier:</strong> ${data.carrierName}</li>
+          <li><strong>File:</strong> ${escapeHtml(data.fileName)}</li>
+          <li><strong>Carrier:</strong> ${escapeHtml(data.carrierName)}</li>
           <li><strong>Rows Parsed:</strong> ${data.rowCount}</li>
           <li><strong>Total Amount:</strong> $${data.totalAmount.toFixed(2)}</li>
         </ul>
@@ -102,7 +111,10 @@ export async function sendStatementParsed(
       `,
     });
   } catch (err) {
-    console.error('[Email Service] Failed to send statement-parsed notification', err);
+    console.error(
+      "[Email Service] Failed to send statement-parsed notification",
+      err,
+    );
   }
 }
 
@@ -119,7 +131,7 @@ export async function sendProducerStatementReady(
   attachment?: {
     filename: string;
     content: Buffer;
-  }
+  },
 ) {
   try {
     await resend.emails.send({
@@ -128,10 +140,10 @@ export async function sendProducerStatementReady(
       subject: `Your Commission Statement for ${data.period}`,
       html: `
         <h1>Commission Statement Ready</h1>
-        <p>Hi ${data.producerName},</p>
-        <p>Your commission statement for <strong>${data.period}</strong> is now available:</p>
+        <p>Hi ${escapeHtml(data.producerName)},</p>
+        <p>Your commission statement for <strong>${escapeHtml(data.period)}</strong> is now available:</p>
         <ul>
-          <li><strong>Period:</strong> ${data.period}</li>
+          <li><strong>Period:</strong> ${escapeHtml(data.period)}</li>
           <li><strong>Total Commission:</strong> $${data.totalCommission.toFixed(2)}</li>
         </ul>
         <p>Please find your detailed PDF statement attached to this email.</p>
@@ -147,7 +159,10 @@ export async function sendProducerStatementReady(
       }),
     });
   } catch (err) {
-    console.error('[Email Service] Failed to send producer statement notification', err);
+    console.error(
+      "[Email Service] Failed to send producer statement notification",
+      err,
+    );
   }
 }
 
@@ -159,16 +174,16 @@ export async function sendWelcomeEmail(email: string, name: string) {
     await resend.emails.send({
       from: `CommiFlow <${fromEmail}>`,
       to: email,
-      subject: 'Welcome to CommiFlow!',
+      subject: "Welcome to CommiFlow!",
       html: `
-        <h1>Welcome, ${name}!</h1>
+        <h1>Welcome, ${escapeHtml(name)}!</h1>
         <p>Thank you for joining CommiFlow. We are excited to help you streamline your commission tracking.</p>
         <p>To get started, please set up your agency profile and add your first carrier.</p>
         <p><a href="${frontendUrl}/dashboard">Go to Dashboard</a></p>
       `,
     });
   } catch (err) {
-    console.error('[Email Service] Failed to send welcome email', err);
+    console.error("[Email Service] Failed to send welcome email", err);
   }
 }
 
@@ -180,7 +195,7 @@ export async function sendPaymentFailed(email: string) {
     await resend.emails.send({
       from: `CommiFlow <${fromEmail}>`,
       to: email,
-      subject: 'Action Required: Subscription Payment Failed',
+      subject: "Action Required: Subscription Payment Failed",
       html: `
         <h1>Payment Failed</h1>
         <p>We were unable to process the payment for your CommiFlow subscription.</p>
@@ -189,7 +204,7 @@ export async function sendPaymentFailed(email: string) {
       `,
     });
   } catch (err) {
-    console.error('[Email Service] Failed to send payment failed email', err);
+    console.error("[Email Service] Failed to send payment failed email", err);
   }
 }
 
@@ -203,7 +218,7 @@ export async function sendMissingPaymentDetected(
     insuredName: string;
     expectedAmount: number;
     carrierName: string;
-  }
+  },
 ) {
   try {
     await resend.emails.send({
@@ -214,16 +229,15 @@ export async function sendMissingPaymentDetected(
         <h1>Missing Payment Alert</h1>
         <p>We detected a missing or underpaid commission for the following policy:</p>
         <ul>
-          <li><strong>Carrier:</strong> ${data.carrierName}</li>
-          <li><strong>Policy #:</strong> ${data.policyNumber}</li>
-          <li><strong>Insured:</strong> ${data.insuredName}</li>
+          <li><strong>Carrier:</strong> ${escapeHtml(data.carrierName)}</li>
+          <li><strong>Policy #:</strong> ${escapeHtml(data.policyNumber)}</li>
+          <li><strong>Insured:</strong> ${escapeHtml(data.insuredName)}</li>
           <li><strong>Expected Amount:</strong> $${data.expectedAmount.toFixed(2)}</li>
         </ul>
         <p><a href="${frontendUrl}/missing-payments">View Missing Payments</a></p>
       `,
     });
   } catch (err) {
-    console.error('[Email Service] Failed to send missing payment email', err);
+    console.error("[Email Service] Failed to send missing payment email", err);
   }
 }
-

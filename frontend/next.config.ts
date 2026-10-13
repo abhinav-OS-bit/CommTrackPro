@@ -1,8 +1,8 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  // Disable strict mode in dev to prevent double-rendering (halves memory & CPU)
-  reactStrictMode: false,
+  // Enable strict mode in dev to catch bugs early
+  reactStrictMode: true,
 
   // All DB/server secrets now live in backend/.env
   // The only backend-related env the frontend needs is NEXT_PUBLIC_API_URL
@@ -29,8 +29,7 @@ const nextConfig: NextConfig = {
     return [
       {
         source: '/backend-api/:path*',
-        // We will use a new env variable BACKEND_API_URL for the real IP
-        destination: `${process.env.BACKEND_API_URL ?? 'http://140.245.206.163:5051'}/:path*`,
+        destination: `${process.env.BACKEND_API_URL ?? 'http://localhost:4000'}/:path*`,
       },
     ];
   },

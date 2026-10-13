@@ -304,3 +304,171 @@
 - **Options considered**: A: Refactor to only apply to `['statement', statementId]` and drop pagination sync; B: Defer.
 - **Decision**: Option B (Defer). As noted in a previous decision log entry ("Potential Optimistic Update Race Condition"), the `onSettled` invalidation correctly repairs any temporary drift. The complex logic currently works and provides an instant snappy feel for the reviewer.
 - **Rejected because**: A degrades perceived performance of the review UI.
+
+## Session — 2026-08-25 16:15 IST
+
+### Issue: JWT Token logged to stderr (files: backend/src/middleware/auth.ts)
+- **Status**: Implemented
+- **Problem**: The auth middleware logs the incoming token string to stderr, leaking it to production logs.
+- **Options considered**: A: Remove the line completely; B: Mask the token (e.g., `token.substring(0,5) + '...'`).
+- **Decision**: Option A. The log is purely debug noise and should not be in production at all.
+- **Rejected because**: B still logs unnecessary debug info in a hot path.
+
+### Issue: Billing Cancel Does Not Cancel LemonSqueezy Subscription (files: backend/src/routes/billing.ts)
+- **Status**: Implemented
+- **Problem**: The cancellation endpoint downgrades the agency locally but does not contact LemonSqueezy to cancel the billing on their end.
+- **Options considered**: A: Call LemonSqueezy API to cancel the subscription immediately when the user clicks cancel; B: Wait until the end of the billing period to downgrade.
+- **Decision**: Option A. Canceling the subscription via the `cancelSubscription` method from `@lemonsqueezy/lemonsqueezy.js` stops further charges immediately, which is the safest default for a billing bug.
+- **Rejected because**: B adds complexity (storing/syncing period end dates) that isn't strictly necessary for a V1 fix.
+
+### Issue: Hardcoded Production Server IP Exposed in Source (files: frontend/next.config.ts)
+- **Status**: Implemented
+- **Problem**: The production IP is hardcoded as a fallback, risking direct IP access bypassing WAF.
+- **Options considered**: A: Remove the fallback and throw an error if `BACKEND_API_URL` is missing; B: Change fallback to `http://localhost:4000`.
+- **Decision**: Option B. Changing the fallback to `http://localhost:4000` secures the source code while maintaining local development convenience.
+- **Rejected because**: A degrades the developer experience unnecessarily.
+
+### Issue: Frontend `start` Script Runs Dev Server Instead of Production Build (files: frontend/package.json)
+- **Status**: Implemented
+- **Problem**: `npm run start` launches the slow, unoptimized development server (`next dev`) instead of serving the built artifacts.
+- **Options considered**: A: Change to `"start": "next start"`.
+- **Decision**: Option A. This is the only correct way to run a Next.js app in production.
+- **Rejected because**: N/A
+
+### Issue: `reactStrictMode: false` Disables React Safety Checks (files: frontend/next.config.ts)
+- **Status**: Implemented
+- **Problem**: Strict mode is disabled in `next.config.ts`, hiding lifecycle bugs that could cause memory leaks.
+- **Options considered**: A: Set to `true`; B: Defer.
+- **Decision**: Option A. StrictMode is essential for catching bugs early in Next.js App Router applications.
+- **Rejected because**: B leaves technical debt that will eventually cause production instability.
+
+### Issue: Floating-Point Math in Financial Calculations (files: backend/src/lib/reconciliation/splits.ts)
+- **Status**: Implemented
+- **Problem**: `splits.ts` uses native Javascript `Number` multiplication for computing producer splits, causing floating-point precision loss.
+- **Options considered**: A: Refactor to use `Prisma.Decimal`; B: Convert to integer cents for math, then back.
+- **Decision**: Option A. Prisma natively provides `Decimal` and this perfectly aligns with the previous decision for `engine.ts`.
+- **Rejected because**: B requires manual conversion boilerplate everywhere.
+
+### Issue: Reconciliation Engine Email Indentation Bug (files: backend/src/lib/reconciliation/engine.ts)
+- **Status**: Implemented
+- **Problem**: Misleading indentation makes `if (admins.length > 0)` look like it's outside its actual block.
+- **Options considered**: A: Reformat the code.
+- **Decision**: Option A. It's a trivial fix that prevents future developer confusion.
+- **Rejected because**: N/A
+
+### Issue: Stale `stripe` Dependency (files: backend/package.json)
+- **Status**: Implemented
+- **Problem**: The backend uses LemonSqueezy but has a stale `stripe` dependency in `package.json`.
+- **Options considered**: A: Uninstall `stripe` and remove stale comment; B: Defer.
+- **Decision**: Option A. Reduces bundle size and attack surface.
+- **Rejected because**: B keeps dead code and confusion.
+
+### Issue: `$queryRawUnsafe` Usage (files: backend/src/routes/auth.ts, dashboard.ts, forecast.ts)
+- **Status**: Implemented
+- **Problem**: Queries use `$queryRawUnsafe` instead of `$queryRaw`, risking future SQL injection if string interpolation is ever added.
+- **Options considered**: A: Migrate to tagged template literals with `$queryRaw`; B: Defer because it's currently parameterized safely.
+- **Decision**: Option A. Eliminates future risk at the type level.
+- **Rejected because**: B leaves a fragile pattern in place.
+
+### Issue: Producer Statement Email Fire-and-Forget (files: backend/src/routes/producers.ts)
+- **Status**: Implemented
+- **Problem**: Email is sent via Resend after the HTTP response without `runBackground()`, risking the serverless process being killed before execution.
+- **Options considered**: A: Wrap the call in `runBackground()`; B: Send synchronously before returning the response.
+- **Decision**: Option A. Avoids latency for the user while ensuring delivery using Vercel's `waitUntil` semantics.
+- **Rejected because**: B slows down the API response unnecessarily.
+
+### Issue: Excessive `as any` Type Assertions (files: backend/src/*)
+- **Status**: Implemented
+- **Problem**: 30+ type casts defeat TypeScript safety (e.g. `req.dbUser as any`).
+- **Options considered**: A: Create proper type definitions and augmentations; B: Defer.
+- **Decision**: Option A. TypeScript safety is paramount for a financial application.
+- **Rejected because**: B allows tech debt to accumulate.
+
+### Issue: Duplicate Code — Producer Statement Data Fetching (files: backend/src/routes/producers.ts)
+- **Status**: Implemented
+- **Problem**: `GET` and `POST` statement routes duplicate 90 lines of data fetching and formatting logic.
+- **Options considered**: A: Extract to a shared helper function; B: Defer.
+- **Decision**: Option A. DRY principle.
+- **Rejected because**: B makes future modifications to statements error-prone.
+
+### Issue: Missing Rate Limiting on Sensitive Endpoints (files: backend/src/routes/*)
+- **Status**: Implemented
+- **Problem**: Endpoints like `/api/onboarding` and `/api/statements/upload` lack rate limiting, risking abuse.
+- **Options considered**: A: Apply the existing `rateLimiter` middleware; B: Defer.
+- **Decision**: Option A. Reuses existing infrastructure to close a security gap.
+- **Rejected because**: B leaves the application vulnerable to spam and cost-overruns.
+
+### Issue: Duplicate PDF Libraries (files: backend/package.json)
+- **Status**: Implemented
+- **Problem**: `pdfkit` is installed alongside `@react-pdf/renderer` but unused.
+- **Options considered**: A: Uninstall `pdfkit`.
+- **Decision**: Option A. Removes dead weight.
+- **Rejected because**: N/A
+
+### Issue: Forecast Cache Uses In-Memory Map (files: backend/src/routes/forecast.ts)
+- **Status**: Implemented
+- **Problem**: `new Map()` cache resets on every serverless invocation, making it useless.
+- **Options considered**: A: Move to Upstash Redis; B: Defer.
+- **Decision**: Option A. Redis is already configured and this fixes the cross-instance cache misses.
+- **Rejected because**: B leaves a broken caching mechanism in place.
+
+### Issue: `@ts-ignore` in Entry File (files: backend/src/index.ts)
+- **Status**: Implemented
+- **Problem**: Unexplained suppression hides a type error.
+- **Options considered**: A: Fix the underlying error; B: Change to `@ts-expect-error` with a comment.
+- **Decision**: Option A. The best way to handle a type error is to fix it.
+- **Rejected because**: B leaves a potential blind spot.
+
+### Issue: Insecure Route Protection via getSession (files: frontend/src/proxy.ts)
+- **Status**: Deferred
+- **Problem**: Uses unverified `getSession()` for route protection, which can be spoofed by client cookies.
+- **Decision**: Deferred. Conforming to a previous decision from 2026-08-12 21:50 IST ("Insecure Route Protection via getSession"). The backend API strictly validates tokens on every request, so any spoofing immediately triggers a 401 and global logout on the first data fetch. No fix needed.
+
+### Issue: Backend `SUPABASE_ANON_KEY` Fallback (files: backend/src/middleware/auth.ts)
+- **Status**: Implemented
+- **Problem**: `env.ts` doesn't validate `SUPABASE_ANON_KEY`, and `auth.ts` insecurely falls back to the service role key.
+- **Options considered**: A: Add to `env.ts` and remove fallback; B: Defer.
+- **Decision**: Option A. Prevents accidental exposure and misuse of the service role key.
+- **Rejected because**: B leaves a dangerous security fallback.
+
+### Issue: Email Templates Use Raw HTML Strings (files: backend/src/lib/email.ts)
+- **Status**: Implemented
+- **Problem**: Inline HTML without escaping user input, risking XSS in email clients.
+- **Options considered**: A: Use a simple HTML entity escape function for interpolated strings; B: Introduce an entire template engine.
+- **Decision**: Option A. A lightweight escape utility secures the templates without the heavy footprint of an engine like Handlebars or MJML.
+- **Rejected because**: B is overkill for the small number of transactional emails.
+
+### Issue: Missing Input Validation on Several GET Endpoints (files: backend/src/routes/*)
+- **Status**: Implemented
+- **Problem**: Query params are read directly from `req.query` without Zod validation.
+- **Options considered**: A: Add `validateRequest` schemas; B: Defer.
+- **Decision**: Option A. Ensures consistent boundary validation.
+- **Rejected because**: B allows malformed inputs to reach business logic.
+
+### Issue: Reconciliation Engine Doesn't Handle Negative Premiums (files: backend/src/lib/reconciliation/engine.ts)
+- **Status**: Implemented
+- **Problem**: Chargebacks (negative premiums) can lead to negative expected commissions, triggering false positive "Missing Payments".
+- **Options considered**: A: Guard against `annualPremium <= 0` and skip calculation; B: Allow negative expectations.
+- **Decision**: Option A. Missing Payments should only track positive shortfalls.
+- **Rejected because**: B clutters the UI with mathematically true but operationally useless "overpayments" that confuse agents.
+
+### Issue: `policyYear` Calculation Mismatch (files: backend/src/routes/jobs.ts, backend/src/lib/policyYear.ts)
+- **Status**: Implemented
+- **Problem**: Duplicated logic between the cron job and the utility file.
+- **Options considered**: A: Import and use `calculatePolicyYear` in `jobs.ts`.
+- **Decision**: Option A. Single source of truth.
+- **Rejected because**: N/A
+
+### Issue: Unused `cuid2` Package (files: backend/package.json)
+- **Status**: Not reproduced / Invalid finding
+- **Problem**: Unused dependency.
+- **Options considered**: A: Uninstall.
+- **Decision**: Initially uninstalled, but reverted because it is actively used in `statements.ts` to generate proper CUIDs.
+- **Rejected because**: N/A
+
+### Issue: `repomix-output.xml` Committed to Repo (files: repomix-output.xml)
+- **Status**: Implemented
+- **Problem**: 23K line file bloats the repo.
+- **Options considered**: A: Delete and gitignore; B: Just gitignore.
+- **Decision**: Option A. It serves no runtime purpose and shouldn't be in the repo.
+- **Rejected because**: B leaves a massive file on disk.

@@ -1,8 +1,8 @@
-import { Router, Request, Response } from 'express';
-import { requireAuth } from '../middleware/auth';
-import prisma from '../lib/prisma';
-import { getAgencyContext } from '../utils/get-agency';
-import { reportToCSV, reportToExcel } from '../utils/export';
+import { Router, Request, Response } from "express";
+import { requireAuth } from "../middleware/auth";
+import prisma from "../lib/prisma";
+import { getAgencyContext } from "../utils/get-agency";
+import { reportToCSV, reportToExcel } from "../utils/export";
 
 const router = Router();
 
@@ -14,7 +14,7 @@ async function generateReportData(
     endDate?: string;
     carrierId?: string;
     producerId?: string;
-  }
+  },
 ): Promise<any> {
   const { startDate, endDate, carrierId, producerId } = filters;
 
@@ -29,11 +29,11 @@ async function generateReportData(
   };
 
   switch (type) {
-    case 'commission-by-carrier': {
+    case "commission-by-carrier": {
       const where = { ...baseWhere, ...(carrierId ? { carrierId } : {}) };
 
       const grouped = await prisma.commissionTransaction.groupBy({
-        by: ['carrierId'],
+        by: ["carrierId"],
         where,
         _sum: { agencyCommission: true },
         _count: { id: true },
@@ -49,7 +49,7 @@ async function generateReportData(
 
       const data = grouped.map((g) => ({
         carrierId: g.carrierId,
-        carrierName: carrierMap.get(g.carrierId) ?? 'Unknown',
+        carrierName: carrierMap.get(g.carrierId) ?? "Unknown",
         totalCommission: Number(g._sum.agencyCommission ?? 0),
         transactionCount: g._count.id,
       }));
@@ -68,7 +68,7 @@ async function generateReportData(
       };
     }
 
-    case 'commission-by-producer': {
+    case "commission-by-producer": {
       const where = {
         ...baseWhere,
         producerId: producerId ? producerId : { not: null },
@@ -76,14 +76,16 @@ async function generateReportData(
       };
 
       const grouped = await prisma.commissionTransaction.groupBy({
-        by: ['producerId'],
+        by: ["producerId"],
         where,
         _sum: { producerAmount: true },
         _count: { id: true },
       });
 
       // Get producer names
-      const producerIds = grouped.map((g) => g.producerId).filter(Boolean) as string[];
+      const producerIds = grouped
+        .map((g) => g.producerId)
+        .filter(Boolean) as string[];
       const producers = await prisma.producer.findMany({
         where: { id: { in: producerIds }, agencyId },
         select: { id: true, name: true },
@@ -94,7 +96,7 @@ async function generateReportData(
         .filter((g) => g.producerId)
         .map((g) => ({
           producerId: g.producerId!,
-          producerName: producerMap.get(g.producerId!) ?? 'Unknown',
+          producerName: producerMap.get(g.producerId!) ?? "Unknown",
           totalProducerAmount: Number(g._sum.producerAmount ?? 0),
           policyCount: g._count.id,
         }));
@@ -107,16 +109,19 @@ async function generateReportData(
         period: { start: startDate ?? null, end: endDate ?? null },
         data,
         totals: {
-          totalProducerAmount: data.reduce((s, d) => s + d.totalProducerAmount, 0),
+          totalProducerAmount: data.reduce(
+            (s, d) => s + d.totalProducerAmount,
+            0,
+          ),
         },
       };
     }
 
-    case 'commission-by-policy-type': {
+    case "commission-by-policy-type": {
       const where = { ...baseWhere, ...(carrierId ? { carrierId } : {}) };
 
       const grouped = await prisma.commissionTransaction.groupBy({
-        by: ['productType'],
+        by: ["productType"],
         where,
         _sum: { agencyCommission: true },
         _count: { id: true },
@@ -145,15 +150,15 @@ async function generateReportData(
       };
     }
 
-    case 'chargeback-summary': {
+    case "chargeback-summary": {
       const where = {
         ...baseWhere,
-        paymentType: 'CHARGEBACK' as const,
+        paymentType: "CHARGEBACK" as const,
         ...(carrierId ? { carrierId } : {}),
       };
 
       const grouped = await prisma.commissionTransaction.groupBy({
-        by: ['carrierId'],
+        by: ["carrierId"],
         where,
         _sum: { agencyCommission: true },
         _count: { id: true },
@@ -168,7 +173,7 @@ async function generateReportData(
 
       const data = grouped.map((g) => ({
         carrierId: g.carrierId,
-        carrierName: carrierMap.get(g.carrierId) ?? 'Unknown',
+        carrierName: carrierMap.get(g.carrierId) ?? "Unknown",
         chargebackCount: g._count.id,
         totalChargebackAmount: Math.abs(Number(g._sum.agencyCommission ?? 0)),
       }));
@@ -183,13 +188,13 @@ async function generateReportData(
         totals: {
           totalChargebackAmount: data.reduce(
             (s, d) => s + d.totalChargebackAmount,
-            0
+            0,
           ),
         },
       };
     }
 
-    case 'year-over-year': {
+    case "year-over-year": {
       const now = new Date();
       const currentYear = now.getFullYear();
       const previousYear = currentYear - 1;
@@ -197,11 +202,13 @@ async function generateReportData(
       // Group by month directly in PostgreSQL
       const startDateQuery = new Date(previousYear, 0, 1);
       const endDateQuery = new Date(currentYear, 11, 31, 23, 59, 59);
-      
+
       let rawData: Array<{ year: number; month: number; total: string }>;
 
       if (carrierId) {
-        rawData = await prisma.$queryRaw<Array<{ year: number; month: number; total: string }>>`
+        rawData = await prisma.$queryRaw<
+          Array<{ year: number; month: number; total: string }>
+        >`
           SELECT 
             EXTRACT(YEAR FROM "transactionDate")::int AS year,
             EXTRACT(MONTH FROM "transactionDate")::int AS month,
@@ -214,7 +221,9 @@ async function generateReportData(
           GROUP BY year, month
         `;
       } else {
-        rawData = await prisma.$queryRaw<Array<{ year: number; month: number; total: string }>>`
+        rawData = await prisma.$queryRaw<
+          Array<{ year: number; month: number; total: string }>
+        >`
           SELECT 
             EXTRACT(YEAR FROM "transactionDate")::int AS year,
             EXTRACT(MONTH FROM "transactionDate")::int AS month,
@@ -228,8 +237,18 @@ async function generateReportData(
       }
 
       const months = [
-        'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-        'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+        "Jan",
+        "Feb",
+        "Mar",
+        "Apr",
+        "May",
+        "Jun",
+        "Jul",
+        "Aug",
+        "Sep",
+        "Oct",
+        "Nov",
+        "Dec",
       ];
 
       const currentByMonth = new Array(12).fill(0);
@@ -269,14 +288,14 @@ async function generateReportData(
             previousYearTotal > 0
               ? Math.round(
                   ((currentYearTotal - previousYearTotal) / previousYearTotal) *
-                    10000
+                    10000,
                 ) / 100
               : 0,
         },
       };
     }
 
-    case 'missing-payments-summary': {
+    case "missing-payments-summary": {
       const mpWhere: any = {
         agencyId,
         ...(carrierId ? { carrierId } : {}),
@@ -323,17 +342,17 @@ async function generateReportData(
         }
         const g = grouped.get(mp.carrierId)!;
         switch (mp.status) {
-          case 'OPEN':
+          case "OPEN":
             g.openCount++;
             g.openVariance += Number(mp.variance);
             break;
-          case 'INVESTIGATING':
-          case 'DISPUTED_WITH_CARRIER':
+          case "INVESTIGATING":
+          case "DISPUTED_WITH_CARRIER":
             g.investigatingCount++;
             break;
-          case 'RESOLVED_PAID':
-          case 'RESOLVED_WAIVED':
-          case 'FALSE_POSITIVE':
+          case "RESOLVED_PAID":
+          case "RESOLVED_WAIVED":
+          case "FALSE_POSITIVE":
             g.resolvedCount++;
             break;
         }
@@ -341,7 +360,7 @@ async function generateReportData(
 
       const data = Array.from(grouped.entries()).map(([cId, g]) => ({
         carrierId: cId,
-        carrierName: carrierMap.get(cId) ?? 'Unknown',
+        carrierName: carrierMap.get(cId) ?? "Unknown",
         openCount: g.openCount,
         openVariance: Math.round(g.openVariance * 100) / 100,
         investigatingCount: g.investigatingCount,
@@ -368,109 +387,121 @@ async function generateReportData(
 }
 
 // ─── GET /api/reports/export ──────────────────────────────────────────────────
-router.get('/export', requireAuth, async (req: Request, res: Response): Promise<void> => {
-  try {
-    const ctx = await getAgencyContext(req, res);
-    if (!ctx) return;
+router.get(
+  "/export",
+  requireAuth,
+  async (req: Request, res: Response): Promise<void> => {
+    try {
+      const ctx = await getAgencyContext(req, res);
+      if (!ctx) return;
 
-    const {
-      type,
-      startDate,
-      endDate,
-      carrierId,
-      producerId,
-      format = 'csv',
-    } = req.query as Record<string, string>;
+      const {
+        type,
+        startDate,
+        endDate,
+        carrierId,
+        producerId,
+        format = "csv",
+      } = req.query as Record<string, string>;
 
-    if (!type) {
-      res.status(400).json({
-        error: 'Validation failed',
-        details: { type: 'Report type is required' },
+      if (!type) {
+        res.status(400).json({
+          error: "Validation failed",
+          details: { type: "Report type is required" },
+        });
+        return;
+      }
+
+      const result = await generateReportData(ctx.agencyId, type, {
+        startDate,
+        endDate,
+        carrierId,
+        producerId,
       });
-      return;
+
+      if (!result) {
+        res.status(400).json({
+          error: "Validation failed",
+          details: {
+            type: `Unknown report type: ${type}. Use: commission-by-carrier, commission-by-producer, commission-by-policy-type, chargeback-summary, year-over-year, missing-payments-summary`,
+          },
+        });
+        return;
+      }
+
+      const dateStr = new Date().toISOString().split("T")[0];
+      const filename = `${type}-${dateStr}`;
+
+      if (format === "excel") {
+        const buffer = reportToExcel(type, result.data);
+        res.setHeader(
+          "Content-Type",
+          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        );
+        res.setHeader(
+          "Content-Disposition",
+          `attachment; filename="${filename}.xlsx"`,
+        );
+        res.send(buffer);
+      } else {
+        const csv = reportToCSV(type, result.data);
+        res.setHeader("Content-Type", "text/csv");
+        res.setHeader(
+          "Content-Disposition",
+          `attachment; filename="${filename}.csv"`,
+        );
+        res.send(csv);
+      }
+    } catch (err) {
+      console.error("[GET /api/reports/export]", err);
+      res.status(500).json({ error: "Internal server error" });
     }
-
-    const result = await generateReportData(ctx.agencyId, type, {
-      startDate,
-      endDate,
-      carrierId,
-      producerId,
-    });
-
-    if (!result) {
-      res.status(400).json({
-        error: 'Validation failed',
-        details: {
-          type: `Unknown report type: ${type}. Use: commission-by-carrier, commission-by-producer, commission-by-policy-type, chargeback-summary, year-over-year, missing-payments-summary`,
-        },
-      });
-      return;
-    }
-
-    const dateStr = new Date().toISOString().split('T')[0];
-    const filename = `${type}-${dateStr}`;
-
-    if (format === 'excel') {
-      const buffer = reportToExcel(type, result.data);
-      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-      res.setHeader('Content-Disposition', `attachment; filename="${filename}.xlsx"`);
-      res.send(buffer);
-    } else {
-      const csv = reportToCSV(type, result.data);
-      res.setHeader('Content-Type', 'text/csv');
-      res.setHeader('Content-Disposition', `attachment; filename="${filename}.csv"`);
-      res.send(csv);
-    }
-  } catch (err) {
-    console.error('[GET /api/reports/export]', err);
-    res.status(500).json({ error: 'Internal server error' });
-  }
-});
+  },
+);
 
 // ─── GET /api/reports ────────────────────────────────────────────────────────
-router.get('/', requireAuth, async (req: Request, res: Response): Promise<void> => {
-  try {
-    const ctx = await getAgencyContext(req, res);
-    if (!ctx) return;
+router.get(
+  "/",
+  requireAuth,
+  async (req: Request, res: Response): Promise<void> => {
+    try {
+      const ctx = await getAgencyContext(req, res);
+      if (!ctx) return;
 
-    const {
-      type,
-      startDate,
-      endDate,
-      carrierId,
-      producerId,
-    } = req.query as Record<string, string>;
+      const { type, startDate, endDate, carrierId, producerId } =
+        req.query as Record<string, string>;
 
-    if (!type) {
-      res.status(400).json({
-        error: 'Validation failed',
-        details: { type: 'Report type is required' },
+      if (!type) {
+        res.status(400).json({
+          error: "Validation failed",
+          details: { type: "Report type is required" },
+        });
+        return;
+      }
+
+      const result = await generateReportData(ctx.agencyId, type, {
+        startDate,
+        endDate,
+        carrierId,
+        producerId,
       });
-      return;
+
+      if (!result) {
+        res.status(400).json({
+          error: "Validation failed",
+          details: {
+            type: `Unknown report type: ${type}. Use: commission-by-carrier, commission-by-producer, commission-by-policy-type, chargeback-summary, year-over-year, missing-payments-summary`,
+          },
+        });
+        return;
+      }
+
+      res.json(result);
+    } catch (err) {
+      console.error("[GET /api/reports]", err);
+      res.status(500).json({ error: "Internal server error" });
     }
-
-    const result = await generateReportData(ctx.agencyId, type, {
-      startDate,
-      endDate,
-      carrierId,
-      producerId,
-    });
-
-    if (!result) {
-      res.status(400).json({
-        error: 'Validation failed',
-        details: {
-          type: `Unknown report type: ${type}. Use: commission-by-carrier, commission-by-producer, commission-by-policy-type, chargeback-summary, year-over-year, missing-payments-summary`,
-        },
-      });
-      return;
-    }
-
-    res.json(result);
-  } catch (err) {
-    console.error('[GET /api/reports]', err);
-    res.status(500).json({ error: 'Internal server error' });
-  }
-});
+  },
+);
 
 export default router;

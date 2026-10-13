@@ -17,40 +17,55 @@ export interface ProducerStatementData {
   totals: { agencyCommission: number; producerAmount: number };
 }
 
-export async function renderStatementToBuffer(data: ProducerStatementData): Promise<Buffer> {
-  const ReactPdf = await import('@react-pdf/renderer');
+export async function renderStatementToBuffer(
+  data: ProducerStatementData,
+): Promise<Buffer> {
+  const ReactPdf = await import("@react-pdf/renderer");
   const { Document, Page, Text, View, StyleSheet, renderToBuffer } = ReactPdf;
 
   const styles = StyleSheet.create({
-    page: { padding: 40, fontFamily: 'Helvetica', fontSize: 10, color: '#1a1a1a' },
+    page: {
+      padding: 40,
+      fontFamily: "Helvetica",
+      fontSize: 10,
+      color: "#1a1a1a",
+    },
     header: { marginBottom: 24 },
-    agencyName: { fontSize: 18, fontWeight: 'bold', marginBottom: 4 },
-    subtitle: { fontSize: 10, color: '#666' },
+    agencyName: { fontSize: 18, fontWeight: "bold", marginBottom: 4 },
+    subtitle: { fontSize: 10, color: "#666" },
     section: { marginBottom: 20 },
     sectionTitle: {
       fontSize: 12,
-      fontWeight: 'bold',
+      fontWeight: "bold",
       marginBottom: 8,
       paddingBottom: 4,
-      borderBottom: '1px solid #e0e0e0',
+      borderBottom: "1px solid #e0e0e0",
     },
-    table: { width: '100%' },
-    tableHeader: { flexDirection: 'row', backgroundColor: '#f5f5f5', padding: '6 4' },
-    tableRow: { flexDirection: 'row', padding: '5 4', borderBottom: '0.5px solid #eee' },
-    col1: { width: '12%' },
-    col2: { width: '18%' },
-    col3: { width: '18%' },
-    col4: { width: '15%' },
-    col5: { width: '15%' },
-    col6: { width: '12%' },
-    col7: { width: '10%' },
+    table: { width: "100%" },
+    tableHeader: {
+      flexDirection: "row",
+      backgroundColor: "#f5f5f5",
+      padding: "6 4",
+    },
+    tableRow: {
+      flexDirection: "row",
+      padding: "5 4",
+      borderBottom: "0.5px solid #eee",
+    },
+    col1: { width: "12%" },
+    col2: { width: "18%" },
+    col3: { width: "18%" },
+    col4: { width: "15%" },
+    col5: { width: "15%" },
+    col6: { width: "12%" },
+    col7: { width: "10%" },
     totalRow: {
-      flexDirection: 'row',
-      padding: '6 4',
-      backgroundColor: '#f9f9f9',
-      fontWeight: 'bold',
+      flexDirection: "row",
+      padding: "6 4",
+      backgroundColor: "#f9f9f9",
+      fontWeight: "bold",
     },
-    footer: { marginTop: 30, textAlign: 'center', fontSize: 8, color: '#999' },
+    footer: { marginTop: 30, textAlign: "center", fontSize: 8, color: "#999" },
   });
 
   function ProducerStatementPDF({ data }: { data: ProducerStatementData }) {
@@ -93,13 +108,17 @@ export async function renderStatementToBuffer(data: ProducerStatementData): Prom
                   <Text style={styles.col3}>{tx.insuredName}</Text>
                   <Text style={styles.col4}>{tx.carrier}</Text>
                   <Text style={styles.col5}>{tx.productType}</Text>
-                  <Text style={styles.col6}>${tx.agencyCommission.toFixed(2)}</Text>
-                  <Text style={styles.col7}>${tx.producerAmount.toFixed(2)}</Text>
+                  <Text style={styles.col6}>
+                    ${tx.agencyCommission.toFixed(2)}
+                  </Text>
+                  <Text style={styles.col7}>
+                    ${tx.producerAmount.toFixed(2)}
+                  </Text>
                 </View>
               ))}
               {/* Totals Row */}
               <View style={styles.totalRow}>
-                <Text style={{ width: '78%' }}>TOTAL</Text>
+                <Text style={{ width: "78%" }}>TOTAL</Text>
                 <Text style={styles.col6}>
                   ${data.totals.agencyCommission.toFixed(2)}
                 </Text>

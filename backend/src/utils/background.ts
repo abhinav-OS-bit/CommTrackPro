@@ -18,7 +18,7 @@ let _waitUntil: ((p: Promise<unknown>) => void) | null = null;
 async function getWaitUntil() {
   if (_waitUntil !== null) return _waitUntil;
   try {
-    const mod = await import('@vercel/functions');
+    const mod = await import("@vercel/functions");
     _waitUntil = mod.waitUntil;
   } catch {
     _waitUntil = null;
@@ -26,14 +26,16 @@ async function getWaitUntil() {
   return _waitUntil;
 }
 
-import { env } from '../env';
+import { env } from "../env";
 
-export function runBackground(task: Promise<unknown> | (() => Promise<unknown>)): void {
-  const promise = typeof task === 'function' ? task() : task;
+export function runBackground(
+  task: Promise<unknown> | (() => Promise<unknown>),
+): void {
+  const promise = typeof task === "function" ? task() : task;
 
   // Always attach an error handler so the rejection is never "unhandled"
   const guarded = promise.catch((err) => {
-    console.error('[Background Task Error]', err);
+    console.error("[Background Task Error]", err);
   });
 
   if (env.VERCEL) {

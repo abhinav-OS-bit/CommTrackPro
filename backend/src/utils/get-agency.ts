@@ -1,5 +1,5 @@
-import type { Request, Response } from 'express';
-import type { PlanTier } from '@prisma/client';
+import type { Request, Response } from "express";
+import type { PlanTier } from "@prisma/client";
 
 /**
  * Shared helper: returns { agencyId, userId, planTier } from req.dbUser.
@@ -17,6 +17,6 @@ export async function getAgencyContext(req: Request, res: Response) {
   }
 
   // Fallback: should never reach here if requireAuth ran correctly
-  res.status(404).json({ error: 'User not found' });
+  res.status(404).json({ error: "User not found" });
   return null;
 }

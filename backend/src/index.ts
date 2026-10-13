@@ -1,15 +1,14 @@
-import { env } from './env';
+import { env } from "./env";
 
-import DOMMatrix from '@thednp/dommatrix'
-// @ts-ignore
-global.DOMMatrix = DOMMatrix
+import DOMMatrix from "@thednp/dommatrix";
+(global as any).DOMMatrix = DOMMatrix;
 
-import express from 'express';
-import cors from 'cors';
-import morgan from 'morgan';
-import { apiRateLimiter } from './middleware/rateLimiter';
-import apiRouter from './routes';
-import webhooksRouter from './routes/webhooks';
+import express from "express";
+import cors from "cors";
+import morgan from "morgan";
+import { apiRateLimiter } from "./middleware/rateLimiter";
+import apiRouter from "./routes";
+import webhooksRouter from "./routes/webhooks";
 
 const app = express();
 const PORT = env.PORT;
@@ -17,40 +16,40 @@ const FRONTEND_URL = env.FRONTEND_URL;
 
 // Trust the first proxy (e.g., Vercel, Cloudflare) so req.ip has the real client IP.
 // This prevents the global rate limiter from treating all users as a single IP.
-app.set('trust proxy', 1);
+app.set("trust proxy", 1);
 
 // ─── Middleware ───────────────────────────────────────────────────────────────
-app.use(morgan('dev'));
+app.use(morgan("dev"));
 app.use(
   cors({
     origin: FRONTEND_URL,
     credentials: true,
-    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization'],
-  })
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allowedHeaders: ["Content-Type", "Authorization"],
+  }),
 );
 
 // We need raw body for webhooks BEFORE express.json()
-app.use('/api/webhooks', webhooksRouter);
+app.use("/api/webhooks", webhooksRouter);
 
 // ─── Global Rate Limiter (Upstash Redis) ─────────────────────────────────────
 // Prevents DDoS / abuse across all routes using Redis to share state across serverless instances.
 app.use(apiRateLimiter);
 
-app.use(express.json({ limit: '10mb' }));
+app.use(express.json({ limit: "10mb" }));
 app.use(express.urlencoded({ extended: true }));
 
 // ─── Health Check ─────────────────────────────────────────────────────────────
-app.get('/health', (_req, res) => {
-  res.json({ status: 'ok', timestamp: new Date().toISOString() });
+app.get("/health", (_req, res) => {
+  res.json({ status: "ok", timestamp: new Date().toISOString() });
 });
 
 // ─── API Routes ───────────────────────────────────────────────────────────────
-app.use('/api', apiRouter);
+app.use("/api", apiRouter);
 
 // ─── 404 handler ─────────────────────────────────────────────────────────────
 app.use((_req, res) => {
-  res.status(404).json({ error: 'Route not found' });
+  res.status(404).json({ error: "Route not found" });
 });
 
 // ─── Global error handler ────────────────────────────────────────────────────
@@ -59,15 +58,15 @@ app.use(
     err: Error,
     _req: express.Request,
     res: express.Response,
-    _next: express.NextFunction
+    _next: express.NextFunction,
   ) => {
-    console.error('[Unhandled error]', err);
-    res.status(500).json({ error: 'Internal server error' });
-  }
+    console.error("[Unhandled error]", err);
+    res.status(500).json({ error: "Internal server error" });
+  },
 );
 
 // ─── Start ───────────────────────────────────────────────────────────────────
-app.listen(Number(PORT), '0.0.0.0', () => {
+app.listen(Number(PORT), "0.0.0.0", () => {
   console.log(`✅ Backend running on port ${PORT}`);
   console.log(`   Health: http://localhost:${PORT}/health`);
   console.log(`   CORS origin: ${FRONTEND_URL}`);

@@ -1,10 +1,14 @@
-import OpenAI from 'openai';
-import { GoogleGenerativeAI } from '@google/generative-ai';
-import { z } from 'zod';
-import { env } from '../../env';
+import OpenAI from "openai";
+import { GoogleGenerativeAI } from "@google/generative-ai";
+import { z } from "zod";
+import { env } from "../../env";
 
-const openai = env.OPENAI_API_KEY ? new OpenAI({ apiKey: env.OPENAI_API_KEY }) : null;
-const genAI = env.GEMINI_API_KEY ? new GoogleGenerativeAI(env.GEMINI_API_KEY) : null;
+const openai = env.OPENAI_API_KEY
+  ? new OpenAI({ apiKey: env.OPENAI_API_KEY })
+  : null;
+const genAI = env.GEMINI_API_KEY
+  ? new GoogleGenerativeAI(env.GEMINI_API_KEY)
+  : null;
 
 // ─── Types & Schemas ─────────────────────────────────────────────────────────
 
@@ -13,9 +17,28 @@ export const parsedStatementRowSchema = z.object({
   policyNumber: z.string().nullable(),
   insuredName: z.string().nullable(),
   productType: z.string().nullable(),
-  premium: z.union([z.number(), z.string()]).nullable().transform(v => typeof v === 'string' ? parseFloat(v.replace(/[^0-9.-]+/g, '')) : v),
-  commissionAmount: z.union([z.number(), z.string()]).nullable().transform(v => typeof v === 'string' ? parseFloat(v.replace(/[^0-9.-]+/g, '')) : v),
-  paymentType: z.enum(['NEW_BUSINESS', 'RENEWAL', 'BONUS', 'OVERRIDE', 'CHARGEBACK', 'ADJUSTMENT']).nullable(),
+  premium: z
+    .union([z.number(), z.string()])
+    .nullable()
+    .transform((v) =>
+      typeof v === "string" ? parseFloat(v.replace(/[^0-9.-]+/g, "")) : v,
+    ),
+  commissionAmount: z
+    .union([z.number(), z.string()])
+    .nullable()
+    .transform((v) =>
+      typeof v === "string" ? parseFloat(v.replace(/[^0-9.-]+/g, "")) : v,
+    ),
+  paymentType: z
+    .enum([
+      "NEW_BUSINESS",
+      "RENEWAL",
+      "BONUS",
+      "OVERRIDE",
+      "CHARGEBACK",
+      "ADJUSTMENT",
+    ])
+    .nullable(),
   effectiveDate: z.string().nullable(),
   confidenceScore: z.number(),
 });
@@ -24,7 +47,12 @@ export type ParsedStatementRow = z.infer<typeof parsedStatementRowSchema>;
 export const parsedStatementSchema = z.object({
   carrierName: z.string().nullable(),
   statementPeriod: z.string().nullable(),
-  totalAmount: z.union([z.number(), z.string()]).nullable().transform(v => typeof v === 'string' ? parseFloat(v.replace(/[^0-9.-]+/g, '')) : v),
+  totalAmount: z
+    .union([z.number(), z.string()])
+    .nullable()
+    .transform((v) =>
+      typeof v === "string" ? parseFloat(v.replace(/[^0-9.-]+/g, "")) : v,
+    ),
   rows: z.array(parsedStatementRowSchema),
 });
 export type ParsedStatement = z.infer<typeof parsedStatementSchema>;
@@ -33,17 +61,20 @@ export const extractionSchemaZod = z.object({
   carrierName: z.string().nullable(),
   statementPeriod: z.string().nullable(),
   totalAmount: z.number().nullable(),
-  strategy: z.enum(['delimited', 'regex']),
+  strategy: z.enum(["delimited", "regex"]),
   delimiter: z.string().optional().nullable(),
-  columnMapping: z.object({
-    policyNumber: z.number().optional().nullable(),
-    insuredName: z.number().optional().nullable(),
-    productType: z.number().optional().nullable(),
-    premium: z.number().optional().nullable(),
-    commissionAmount: z.number().optional().nullable(),
-    paymentType: z.number().optional().nullable(),
-    effectiveDate: z.number().optional().nullable(),
-  }).optional().nullable(),
+  columnMapping: z
+    .object({
+      policyNumber: z.number().optional().nullable(),
+      insuredName: z.number().optional().nullable(),
+      productType: z.number().optional().nullable(),
+      premium: z.number().optional().nullable(),
+      commissionAmount: z.number().optional().nullable(),
+      paymentType: z.number().optional().nullable(),
+      effectiveDate: z.number().optional().nullable(),
+    })
+    .optional()
+    .nullable(),
   regexPattern: z.string().optional().nullable(),
   skipLines: z.number().int().nonnegative(),
   headerPattern: z.string().optional().nullable(),
@@ -55,15 +86,19 @@ export type ExtractionSchema = z.infer<typeof extractionSchemaZod>;
 
 function cleanJsonResponse(content: string): string {
   let clean = content.trim();
-  if (clean.startsWith('```json')) {
-    clean = clean.replace(/^```json\n?/, '').replace(/\n?```$/, '');
-  } else if (clean.startsWith('```')) {
-    clean = clean.replace(/^```\n?/, '').replace(/\n?```$/, '');
+  if (clean.startsWith("```json")) {
+    clean = clean.replace(/^```json\n?/, "").replace(/\n?```$/, "");
+  } else if (clean.startsWith("```")) {
+    clean = clean.replace(/^```\n?/, "").replace(/\n?```$/, "");
   }
   return clean;
 }
 
-async function callLLM(systemPrompt: string, userPrompt: string, retries = 3): Promise<string> {
+async function callLLM(
+  systemPrompt: string,
+  userPrompt: string,
+  retries = 3,
+): Promise<string> {
   for (let attempt = 0; attempt <= retries; attempt++) {
     const timeoutMs = 60000; // 60 seconds
     const controller = new AbortController();
@@ -72,76 +107,103 @@ async function callLLM(systemPrompt: string, userPrompt: string, retries = 3): P
     try {
       let content: string | null = null;
 
-      if (env.AI_PROVIDER === 'gemini' && genAI) {
+      if (env.AI_PROVIDER === "gemini" && genAI) {
         const model = genAI.getGenerativeModel({
-          model: 'gemini-1.5-flash',
+          model: "gemini-1.5-flash",
           generationConfig: {
             temperature: 0.1,
-            responseMimeType: 'application/json',
+            responseMimeType: "application/json",
           },
         });
 
-        const result = await model.generateContent([
-          { text: systemPrompt },
-          { text: userPrompt },
-        ], { signal: controller.signal } as any);
+        const result = await model.generateContent(
+          [{ text: systemPrompt }, { text: userPrompt }],
+          { signal: controller.signal } as any,
+        );
 
         content = result.response.text();
       } else if (openai) {
-        const response = await openai.chat.completions.create({
-          model: 'gpt-4o',
-          messages: [
-            { role: 'system', content: systemPrompt },
-            { role: 'user', content: userPrompt },
-          ],
-          temperature: 0.1,
-          response_format: { type: 'json_object' },
-          max_tokens: 4096,
-        }, { signal: controller.signal } as any);
+        const response = await openai.chat.completions.create(
+          {
+            model: "gpt-4o",
+            messages: [
+              { role: "system", content: systemPrompt },
+              { role: "user", content: userPrompt },
+            ],
+            temperature: 0.1,
+            response_format: { type: "json_object" },
+            max_tokens: 4096,
+          },
+          { signal: controller.signal } as any,
+        );
 
         content = response.choices[0].message.content;
       } else {
-        throw new Error('No AI provider configured');
+        throw new Error("No AI provider configured");
       }
 
-      if (!content) throw new Error('No response from AI');
+      if (!content) throw new Error("No response from AI");
       return cleanJsonResponse(content);
     } catch (err: any) {
-      const isRateLimit = err?.status === 429 || err?.message?.includes('429') || err?.message?.includes('Too Many Requests');
+      const isRateLimit =
+        err?.status === 429 ||
+        err?.message?.includes("429") ||
+        err?.message?.includes("Too Many Requests");
       if (attempt === retries || !isRateLimit) {
         throw err;
       }
       const delay = Math.pow(2, attempt) * 1000 + Math.random() * 1000;
-      console.warn(`[callLLM] Rate limit hit. Retrying in ${Math.round(delay)}ms... (Attempt ${attempt + 1}/${retries})`);
-      await new Promise(resolve => setTimeout(resolve, delay));
+      console.warn(
+        `[callLLM] Rate limit hit. Retrying in ${Math.round(delay)}ms... (Attempt ${attempt + 1}/${retries})`,
+      );
+      await new Promise((resolve) => setTimeout(resolve, delay));
     } finally {
       clearTimeout(timeoutId);
     }
   }
-  throw new Error('Unreachable');
+  throw new Error("Unreachable");
 }
 
 function parseNumber(val: string | undefined | null): number | null {
   if (!val) return null;
-  const cleaned = val.replace(/[$,\s]/g, '').trim();
-  if (!cleaned || cleaned === '-' || cleaned === 'N/A') return null;
+  const cleaned = val.replace(/[$,\s]/g, "").trim();
+  if (!cleaned || cleaned === "-" || cleaned === "N/A") return null;
   const num = parseFloat(cleaned);
   return isNaN(num) ? null : num;
 }
 
-function classifyPaymentType(val: string | undefined | null): ParsedStatementRow['paymentType'] {
+function classifyPaymentType(
+  val: string | undefined | null,
+): ParsedStatementRow["paymentType"] {
   if (!val) return null;
-  const upper = val.toUpperCase().replace(/[\s_-]+/g, '_').trim();
+  const upper = val
+    .toUpperCase()
+    .replace(/[\s_-]+/g, "_")
+    .trim();
   // IMPORTANT: Check RENEW before NEW because "RENEWAL" contains "NEW"
-  if (upper.includes('RENEW')) return 'RENEWAL';
-  if (upper.includes('NEW') || upper.includes('INITIAL')) return 'NEW_BUSINESS';
-  if (upper.includes('BONUS') || upper.includes('INCENTIVE')) return 'BONUS';
-  if (upper.includes('OVERRIDE')) return 'OVERRIDE';
-  if (upper.includes('CHARGE') || upper.includes('CLAW') || upper.includes('REVERSAL')) return 'CHARGEBACK';
-  if (upper.includes('ADJUST') || upper.includes('CORRECTION')) return 'ADJUSTMENT';
+  if (upper.includes("RENEW")) return "RENEWAL";
+  if (upper.includes("NEW") || upper.includes("INITIAL")) return "NEW_BUSINESS";
+  if (upper.includes("BONUS") || upper.includes("INCENTIVE")) return "BONUS";
+  if (upper.includes("OVERRIDE")) return "OVERRIDE";
+  if (
+    upper.includes("CHARGE") ||
+    upper.includes("CLAW") ||
+    upper.includes("REVERSAL")
+  )
+    return "CHARGEBACK";
+  if (upper.includes("ADJUST") || upper.includes("CORRECTION"))
+    return "ADJUSTMENT";
   // Direct enum match
-  const validTypes = ['NEW_BUSINESS', 'RENEWAL', 'BONUS', 'OVERRIDE', 'CHARGEBACK', 'ADJUSTMENT'];
-  if (validTypes.includes(upper)) return upper as ParsedStatementRow['paymentType'];
+  const validTypes = [
+    "NEW_BUSINESS",
+    "RENEWAL",
+    "BONUS",
+    "OVERRIDE",
+    "CHARGEBACK",
+    "ADJUSTMENT",
+  ];
+  if (validTypes.includes(upper))
+    return upper as ParsedStatementRow["paymentType"];
   return null;
 }
 
@@ -152,35 +214,42 @@ function normalizeDate(val: string | undefined | null): string | null {
   if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
   // MM/DD/YYYY
   const mdyMatch = trimmed.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
-  if (mdyMatch) return `${mdyMatch[3]}-${mdyMatch[1].padStart(2, '0')}-${mdyMatch[2].padStart(2, '0')}`;
+  if (mdyMatch)
+    return `${mdyMatch[3]}-${mdyMatch[1].padStart(2, "0")}-${mdyMatch[2].padStart(2, "0")}`;
   // YYYY/MM/DD
   const ymdMatch = trimmed.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})$/);
-  if (ymdMatch) return `${ymdMatch[1]}-${ymdMatch[2].padStart(2, '0')}-${ymdMatch[3].padStart(2, '0')}`;
+  if (ymdMatch)
+    return `${ymdMatch[1]}-${ymdMatch[2].padStart(2, "0")}-${ymdMatch[3].padStart(2, "0")}`;
   return null;
 }
 
 // ─── Pass 2: Local Extraction ────────────────────────────────────────────────
 
-function extractRowsLocally(textContent: string, schema: ExtractionSchema): ParsedStatementRow[] {
-  const lines = textContent.split('\n');
+function extractRowsLocally(
+  textContent: string,
+  schema: ExtractionSchema,
+): ParsedStatementRow[] {
+  const lines = textContent.split("\n");
   const rows: ParsedStatementRow[] = [];
 
   let headerRegex: RegExp | null = null;
   if (schema.headerPattern) {
     try {
-      headerRegex = new RegExp(schema.headerPattern, 'i');
+      headerRegex = new RegExp(schema.headerPattern, "i");
     } catch {
       // Invalid header pattern from LLM, ignore
     }
   }
 
   let dataRegex: RegExp | null = null;
-  if (schema.strategy === 'regex' && schema.regexPattern) {
+  if (schema.strategy === "regex" && schema.regexPattern) {
     try {
       dataRegex = new RegExp(schema.regexPattern);
     } catch {
       // Invalid regex from LLM — will fall through to fallback
-      console.warn('[Hybrid Parser] LLM-provided regex is invalid, will use fallback.');
+      console.warn(
+        "[Hybrid Parser] LLM-provided regex is invalid, will use fallback.",
+      );
     }
   }
 
@@ -196,19 +265,35 @@ function extractRowsLocally(textContent: string, schema: ExtractionSchema): Pars
     // Skip repeating page headers
     if (headerRegex && headerRegex.test(line)) continue;
 
-    if (schema.strategy === 'delimited' && schema.delimiter && schema.columnMapping) {
-      const cols = line.split(schema.delimiter).map(c => c.trim());
+    if (
+      schema.strategy === "delimited" &&
+      schema.delimiter &&
+      schema.columnMapping
+    ) {
+      const cols = line.split(schema.delimiter).map((c) => c.trim());
 
       // Heuristic: skip lines that don't have enough columns
-      const validIndices = Object.values(schema.columnMapping).filter(v => v != null) as number[];
-      const expectedCols = validIndices.length > 0 ? Math.max(...validIndices) + 1 : 0;
+      const validIndices = Object.values(schema.columnMapping).filter(
+        (v) => v != null,
+      ) as number[];
+      const expectedCols =
+        validIndices.length > 0 ? Math.max(...validIndices) + 1 : 0;
       if (cols.length < expectedCols) continue;
 
-      const policyCol = schema.columnMapping.policyNumber != null ? cols[schema.columnMapping.policyNumber] : null;
+      const policyCol =
+        schema.columnMapping.policyNumber != null
+          ? cols[schema.columnMapping.policyNumber]
+          : null;
       if (policyCol && /^(policy|number|id|#)/i.test(policyCol)) continue;
 
-      const premium = schema.columnMapping.premium != null ? parseNumber(cols[schema.columnMapping.premium]) : null;
-      const commission = schema.columnMapping.commissionAmount != null ? parseNumber(cols[schema.columnMapping.commissionAmount]) : null;
+      const premium =
+        schema.columnMapping.premium != null
+          ? parseNumber(cols[schema.columnMapping.premium])
+          : null;
+      const commission =
+        schema.columnMapping.commissionAmount != null
+          ? parseNumber(cols[schema.columnMapping.commissionAmount])
+          : null;
 
       // Skip lines where both premium and commission are non-numeric (likely sub-headers or totals)
       if (premium === null && commission === null) continue;
@@ -223,7 +308,11 @@ function extractRowsLocally(textContent: string, schema: ExtractionSchema): Pars
       if (!effectiveDate && lineIdx + 1 < lines.length) {
         const nextLine = lines[lineIdx + 1].trim();
         // If the next line is a date-only line (no delimiter), treat it as the effective date
-        if (nextLine && !nextLine.includes(schema.delimiter) && /^\d{4}-\d{2}-\d{2}$/.test(nextLine)) {
+        if (
+          nextLine &&
+          !nextLine.includes(schema.delimiter) &&
+          /^\d{4}-\d{2}-\d{2}$/.test(nextLine)
+        ) {
           effectiveDate = normalizeDate(nextLine);
         }
       }
@@ -231,25 +320,36 @@ function extractRowsLocally(textContent: string, schema: ExtractionSchema): Pars
       const row: ParsedStatementRow = {
         rowIndex,
         policyNumber: policyCol || null,
-        insuredName: schema.columnMapping.insuredName != null ? (cols[schema.columnMapping.insuredName] || null) : null,
-        productType: schema.columnMapping.productType != null ? (cols[schema.columnMapping.productType] || null) : null,
+        insuredName:
+          schema.columnMapping.insuredName != null
+            ? cols[schema.columnMapping.insuredName] || null
+            : null,
+        productType:
+          schema.columnMapping.productType != null
+            ? cols[schema.columnMapping.productType] || null
+            : null,
         premium,
         commissionAmount: commission,
-        paymentType: schema.columnMapping.paymentType != null ? classifyPaymentType(cols[schema.columnMapping.paymentType]) : null,
+        paymentType:
+          schema.columnMapping.paymentType != null
+            ? classifyPaymentType(cols[schema.columnMapping.paymentType])
+            : null,
         effectiveDate,
         confidenceScore: 0.85,
       };
 
       rows.push(row);
       rowIndex++;
-    } else if (schema.strategy === 'regex' && dataRegex) {
+    } else if (schema.strategy === "regex" && dataRegex) {
       const match = dataRegex.exec(line);
       if (!match) continue;
 
       const groups = match.groups || {};
 
       const premium = parseNumber(groups.premium || match[4]);
-      const commission = parseNumber(groups.commissionAmount || groups.commission || match[5]);
+      const commission = parseNumber(
+        groups.commissionAmount || groups.commission || match[5],
+      );
 
       if (premium === null && commission === null) continue;
 
@@ -262,7 +362,7 @@ function extractRowsLocally(textContent: string, schema: ExtractionSchema): Pars
         commissionAmount: commission,
         paymentType: classifyPaymentType(groups.paymentType || match[6]),
         effectiveDate: normalizeDate(groups.effectiveDate || match[7]),
-        confidenceScore: 0.80,
+        confidenceScore: 0.8,
       };
 
       rows.push(row);
@@ -279,9 +379,9 @@ export async function parseStatementWithAI(
   textContent: string,
   fileType: string,
   carrierHint?: string,
-  imageBuffer?: Buffer
+  imageBuffer?: Buffer,
 ): Promise<ParsedStatement> {
-  const isImage = ['.jpg', '.jpeg', '.png'].includes(fileType.toLowerCase());
+  const isImage = [".jpg", ".jpeg", ".png"].includes(fileType.toLowerCase());
 
   // ─── Image Path (unchanged — LLM parses all rows directly) ─────────────
   if (isImage && imageBuffer) {
@@ -289,15 +389,19 @@ export async function parseStatementWithAI(
   }
 
   // ─── Text Path — Hybrid Two-Pass Architecture ─────────────────────────
-  console.log(`[Hybrid Parser] Starting two-pass parse for ${fileType} file (${textContent.length} chars)`);
+  console.log(
+    `[Hybrid Parser] Starting two-pass parse for ${fileType} file (${textContent.length} chars)`,
+  );
   const startTime = Date.now();
 
   // === PASS 1: LLM Schema Discovery ===
-  const lines = textContent.split('\n');
+  const lines = textContent.split("\n");
   const sampleSize = Math.min(lines.length, 60);
-  const sampleText = lines.slice(0, sampleSize).join('\n');
+  const sampleText = lines.slice(0, sampleSize).join("\n");
 
-  console.log(`[Hybrid Parser] Pass 1: Sending ${sampleSize} sample lines to LLM for schema discovery...`);
+  console.log(
+    `[Hybrid Parser] Pass 1: Sending ${sampleSize} sample lines to LLM for schema discovery...`,
+  );
 
   const schemaPrompt = `You are an expert data extraction engineer analyzing an insurance commission statement.
 
@@ -308,7 +412,7 @@ SAMPLE (first ${sampleSize} lines of the document):
 ${sampleText}
 ---
 
-${carrierHint ? `Hint: this statement is from carrier "${carrierHint}"` : ''}
+${carrierHint ? `Hint: this statement is from carrier "${carrierHint}"` : ""}
 
 Respond with ONLY valid JSON in this exact format:
 {
@@ -356,19 +460,25 @@ RULES:
   let schema: ExtractionSchema;
   try {
     const llmResponse = await callLLM(
-      'You are a data extraction schema generator. Return only valid JSON. No explanations.',
-      schemaPrompt
+      "You are a data extraction schema generator. Return only valid JSON. No explanations.",
+      schemaPrompt,
     );
     const rawJson = JSON.parse(cleanJsonResponse(llmResponse));
     schema = extractionSchemaZod.parse(rawJson);
   } catch (err) {
-    console.error('[Hybrid Parser] LLM schema parsing/validation failed:', err);
-    console.warn('[Hybrid Parser] Falling back to LLM chunk parse due to schema failure...');
+    console.error("[Hybrid Parser] LLM schema parsing/validation failed:", err);
+    console.warn(
+      "[Hybrid Parser] Falling back to LLM chunk parse due to schema failure...",
+    );
     return fallbackChunkParse(textContent, carrierHint);
   }
 
-  console.log(`[Hybrid Parser] Pass 1 complete. Strategy: ${schema.strategy}, Delimiter: "${schema.delimiter}", SkipLines: ${schema.skipLines}`);
-  console.log(`[Hybrid Parser] LLM returned ${schema.sampleRows?.length || 0} sample rows for validation.`);
+  console.log(
+    `[Hybrid Parser] Pass 1 complete. Strategy: ${schema.strategy}, Delimiter: "${schema.delimiter}", SkipLines: ${schema.skipLines}`,
+  );
+  console.log(
+    `[Hybrid Parser] LLM returned ${schema.sampleRows?.length || 0} sample rows for validation.`,
+  );
 
   // === PASS 2: Local Deterministic Extraction ===
   console.log(`[Hybrid Parser] Pass 2: Extracting all rows locally...`);
@@ -376,17 +486,23 @@ RULES:
   const allRows = extractRowsLocally(textContent, schema);
 
   const pass2Time = Date.now();
-  console.log(`[Hybrid Parser] Pass 2 complete. Extracted ${allRows.length} rows locally in ${pass2Time - startTime}ms`);
+  console.log(
+    `[Hybrid Parser] Pass 2 complete. Extracted ${allRows.length} rows locally in ${pass2Time - startTime}ms`,
+  );
 
   // === VALIDATION & FALLBACK ===
   // If local extraction found very few rows compared to what we'd expect,
   // fall back to a small LLM chunk-based parse as a safety net
   if (allRows.length < 5 && lines.length > 20) {
-    console.warn(`[Hybrid Parser] Local extraction only found ${allRows.length} rows from ${lines.length} lines. Falling back to LLM chunk parse...`);
+    console.warn(
+      `[Hybrid Parser] Local extraction only found ${allRows.length} rows from ${lines.length} lines. Falling back to LLM chunk parse...`,
+    );
     return fallbackChunkParse(textContent, carrierHint);
   }
 
-  console.log(`[Hybrid Parser] Total time: ${Date.now() - startTime}ms for ${allRows.length} rows`);
+  console.log(
+    `[Hybrid Parser] Total time: ${Date.now() - startTime}ms for ${allRows.length} rows`,
+  );
 
   return {
     carrierName: schema.carrierName,
@@ -401,7 +517,7 @@ RULES:
 async function parseImageStatement(
   imageBuffer: Buffer,
   fileType: string,
-  carrierHint?: string
+  carrierHint?: string,
 ): Promise<ParsedStatement> {
   const systemPrompt = `You are an expert insurance commission statement parser.
 Your job is to extract structured data from insurance carrier commission statements.
@@ -430,7 +546,7 @@ Assign a confidence score 0.0–1.0 for each row:
 Return ONLY valid JSON matching the schema. No explanation, no markdown, no code blocks.`;
 
   const userPrompt = `Parse this insurance commission statement from the uploaded image.
-${carrierHint ? `Hint: this statement is from carrier "${carrierHint}"` : ''}
+${carrierHint ? `Hint: this statement is from carrier "${carrierHint}"` : ""}
 
 Return JSON in exactly this format:
 {
@@ -451,18 +567,19 @@ Return JSON in exactly this format:
     }
   ]
 }`;
-  const mimeType = fileType.toLowerCase() === '.png' ? 'image/png' : 'image/jpeg';
-  const base64Image = imageBuffer.toString('base64');
+  const mimeType =
+    fileType.toLowerCase() === ".png" ? "image/png" : "image/jpeg";
+  const base64Image = imageBuffer.toString("base64");
   const imageUrl = `data:${mimeType};base64,${base64Image}`;
 
   let content: string | null = null;
 
-  if (env.AI_PROVIDER === 'gemini' && genAI) {
+  if (env.AI_PROVIDER === "gemini" && genAI) {
     const model = genAI.getGenerativeModel({
-      model: 'gemini-1.5-flash',
+      model: "gemini-1.5-flash",
       generationConfig: {
         temperature: 0.1,
-        responseMimeType: 'application/json',
+        responseMimeType: "application/json",
       },
     });
 
@@ -482,13 +599,13 @@ Return JSON in exactly this format:
     content = result.response.text();
   } else if (openai) {
     const messages: any[] = [
-      { role: 'system', content: systemPrompt },
+      { role: "system", content: systemPrompt },
       {
-        role: 'user',
+        role: "user",
         content: [
-          { type: 'text', text: userPrompt },
+          { type: "text", text: userPrompt },
           {
-            type: 'image_url',
+            type: "image_url",
             image_url: {
               url: imageUrl,
             },
@@ -498,35 +615,41 @@ Return JSON in exactly this format:
     ];
 
     const response = await openai.chat.completions.create({
-      model: 'gpt-4o',
+      model: "gpt-4o",
       messages,
       temperature: 0.1,
-      response_format: { type: 'json_object' },
+      response_format: { type: "json_object" },
       max_tokens: 8000,
     });
 
     content = response.choices[0].message.content;
   } else {
-    throw new Error('No AI provider configured');
+    throw new Error("No AI provider configured");
   }
 
-  if (!content) throw new Error('No response from AI parser');
-  
+  if (!content) throw new Error("No response from AI parser");
+
   let parsed: ParsedStatement;
   try {
     const rawJson = JSON.parse(cleanJsonResponse(content));
     parsed = parsedStatementSchema.parse(rawJson);
   } catch (err) {
-    console.error('[Image Parser] LLM schema validation failed:', err);
-    throw new Error('AI returned an invalid data format. Please try again or process manually.');
+    console.error("[Image Parser] LLM schema validation failed:", err);
+    throw new Error(
+      "AI returned an invalid data format. Please try again or process manually.",
+    );
   }
 
   if (!parsed.rows || parsed.rows.length === 0) {
-    throw new Error('No commission rows could be extracted from this image. The statement might be unreadable or not a valid commission statement.');
+    throw new Error(
+      "No commission rows could be extracted from this image. The statement might be unreadable or not a valid commission statement.",
+    );
   }
 
   // Assign rowIndex sequentially just in case
-  parsed.rows.forEach((row, i) => { row.rowIndex = i; });
+  parsed.rows.forEach((row, i) => {
+    row.rowIndex = i;
+  });
 
   return parsed;
 }
@@ -536,19 +659,19 @@ Return JSON in exactly this format:
 
 async function fallbackChunkParse(
   textContent: string,
-  carrierHint?: string
+  carrierHint?: string,
 ): Promise<ParsedStatement> {
-  console.log('[Fallback Parser] Using LLM chunk-based parsing...');
+  console.log("[Fallback Parser] Using LLM chunk-based parsing...");
 
   const systemPrompt = `You are an expert insurance commission statement parser.
 Extract structured data from insurance carrier commission statements.
 Return ONLY valid JSON. No explanation, no markdown, no code blocks.`;
 
   const LINES_PER_CHUNK = 50;
-  const lines = textContent.split('\n');
+  const lines = textContent.split("\n");
   const chunks: string[] = [];
   for (let i = 0; i < lines.length; i += LINES_PER_CHUNK) {
-    chunks.push(lines.slice(i, i + LINES_PER_CHUNK).join('\n'));
+    chunks.push(lines.slice(i, i + LINES_PER_CHUNK).join("\n"));
   }
 
   const allRows: ParsedStatementRow[] = [];
@@ -558,13 +681,18 @@ Return ONLY valid JSON. No explanation, no markdown, no code blocks.`;
   let successfulChunks = 0;
 
   const BATCH_SIZE = 5;
-  for (let batchStart = 0; batchStart < chunks.length; batchStart += BATCH_SIZE) {
+  for (
+    let batchStart = 0;
+    batchStart < chunks.length;
+    batchStart += BATCH_SIZE
+  ) {
     const batchChunks = chunks.slice(batchStart, batchStart + BATCH_SIZE);
 
-    await Promise.all(batchChunks.map(async (chunk, batchIndex) => {
-      const i = batchStart + batchIndex;
-      const userPrompt = `Parse this insurance commission statement (Part ${i + 1} of ${chunks.length}).
-${carrierHint ? `Hint: this statement is from carrier "${carrierHint}"` : ''}
+    await Promise.all(
+      batchChunks.map(async (chunk, batchIndex) => {
+        const i = batchStart + batchIndex;
+        const userPrompt = `Parse this insurance commission statement (Part ${i + 1} of ${chunks.length}).
+${carrierHint ? `Hint: this statement is from carrier "${carrierHint}"` : ""}
 
 Statement content:
 ---
@@ -591,30 +719,40 @@ Return JSON in exactly this format:
   ]
 }`;
 
-      try {
-        const content = await callLLM(systemPrompt, userPrompt);
-        const rawJson = JSON.parse(cleanJsonResponse(content));
-        const parsedChunk = parsedStatementSchema.parse(rawJson);
+        try {
+          const content = await callLLM(systemPrompt, userPrompt);
+          const rawJson = JSON.parse(cleanJsonResponse(content));
+          const parsedChunk = parsedStatementSchema.parse(rawJson);
 
-        if (parsedChunk.carrierName && !carrierName) carrierName = parsedChunk.carrierName;
-        if (parsedChunk.statementPeriod && !statementPeriod) statementPeriod = parsedChunk.statementPeriod;
-        if (parsedChunk.totalAmount) totalAmount += parsedChunk.totalAmount;
+          if (parsedChunk.carrierName && !carrierName)
+            carrierName = parsedChunk.carrierName;
+          if (parsedChunk.statementPeriod && !statementPeriod)
+            statementPeriod = parsedChunk.statementPeriod;
+          if (parsedChunk.totalAmount) totalAmount += parsedChunk.totalAmount;
 
-        if (parsedChunk.rows && parsedChunk.rows.length > 0) {
-          allRows.push(...parsedChunk.rows);
+          if (parsedChunk.rows && parsedChunk.rows.length > 0) {
+            allRows.push(...parsedChunk.rows);
+          }
+          successfulChunks++;
+        } catch (err) {
+          console.error(
+            `[Fallback Parser] Error parsing chunk ${i + 1}/${chunks.length}:`,
+            err,
+          );
         }
-        successfulChunks++;
-      } catch (err) {
-        console.error(`[Fallback Parser] Error parsing chunk ${i + 1}/${chunks.length}:`, err);
-      }
-    }));
+      }),
+    );
   }
 
   if (allRows.length === 0) {
-    throw new Error('No commission rows could be extracted from this document.');
+    throw new Error(
+      "No commission rows could be extracted from this document.",
+    );
   }
 
-  allRows.forEach((row, index) => { row.rowIndex = index; });
+  allRows.forEach((row, index) => {
+    row.rowIndex = index;
+  });
 
   return {
     carrierName,
