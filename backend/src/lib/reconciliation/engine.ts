@@ -159,36 +159,37 @@ export async function runReconciliation(
   if (creates.length > 0) {
     // skipDuplicates relies on @@unique([policyId, statementPeriod]): rows a
     // concurrent run already inserted are skipped instead of aborting the batch.
-    const result = await prisma.missingPayment.createMany({
+    // createManyAndReturn returns only the rows actually inserted, so we know
+    // exactly which alerts this run owns.
+    const inserted = await prisma.missingPayment.createManyAndReturn({
       data: creates,
       skipDuplicates: true,
+      select: { policyId: true, expectedAmount: true },
     });
-    created = result.count;
+    created = inserted.length;
 
-    // Some rows already existed → a concurrent run owns those alerts. We can't
-    // tell which rows were skipped, so (as before) skip emails for this batch.
-    const createdSuccessfully = result.count === creates.length;
-    if (!createdSuccessfully) {
+    // Some rows already existed → a concurrent run owns (and emails) those alerts.
+    if (inserted.length < creates.length) {
       console.warn(
-        `⚠️ [Reconciliation] Concurrent run detected for period ${statementPeriod}: ${creates.length - result.count} duplicate(s) skipped.`,
+        `⚠️ [Reconciliation] Concurrent run detected for period ${statementPeriod}: ${creates.length - inserted.length} duplicate(s) skipped.`,
       );
     }
 
-    // Fire off emails for newly detected missing payments (fire-and-forget)
-    if (createdSuccessfully) {
+    // Fire off emails for newly detected missing payments only (fire-and-forget)
+    if (inserted.length > 0) {
       const admins = await prisma.user.findMany({
         where: { agencyId, role: "ADMIN" },
       });
       if (admins.length > 0) {
         const activePoliciesMap = new Map(activePolicies.map((p) => [p.id, p]));
         Promise.all(
-          creates.map(async (c) => {
+          inserted.map(async (c) => {
             const policy = activePoliciesMap.get(c.policyId);
             if (policy) {
               const emailData = {
                 policyNumber: policy.policyNumber,
                 insuredName: policy.insuredName,
-                expectedAmount: c.expectedAmount,
+                expectedAmount: c.expectedAmount.toNumber(),
                 carrierName: policy.carrier.name,
               };
               for (const admin of admins) {

@@ -5,7 +5,7 @@ import { Prisma } from "@prisma/client";
 const db = vi.hoisted(() => ({
   commissionTransaction: { findMany: vi.fn() },
   policy: { findMany: vi.fn() },
-  missingPayment: { findMany: vi.fn(), createMany: vi.fn(), update: vi.fn() },
+  missingPayment: { findMany: vi.fn(), createManyAndReturn: vi.fn(), update: vi.fn() },
   user: { findMany: vi.fn() },
   $transaction: vi.fn(),
 }));
@@ -138,6 +138,10 @@ const flat = (rateValue: number, policyYear = 1) => ({
   rateValue,
 });
 
+// createManyAndReturn mock: echoes back the rows Postgres would return
+const returned = (data: any[]) =>
+  data.map((d: any) => ({ id: `mp-${d.policyId}`, policyId: d.policyId, expectedAmount: d.expectedAmount }));
+
 const dbPolicy = (id: string, over: any = {}, schedules: any[] = [flat(100)]) => ({
   id,
   policyNumber: `PN-${id}`,
@@ -157,7 +161,7 @@ describe("runReconciliation", () => {
     db.commissionTransaction.findMany.mockResolvedValue([]);
     db.policy.findMany.mockResolvedValue([]);
     db.missingPayment.findMany.mockResolvedValue([]);
-    db.missingPayment.createMany.mockImplementation(async ({ data }: any) => ({ count: data.length }));
+    db.missingPayment.createManyAndReturn.mockImplementation(async ({ data }: any) => returned(data));
     db.missingPayment.update.mockImplementation((args: any) => args);
     db.user.findMany.mockResolvedValue([]);
     db.$transaction.mockResolvedValue([]);
@@ -196,18 +200,20 @@ describe("runReconciliation", () => {
     ]);
     db.policy.findMany.mockResolvedValue([p]);
     await runReconciliation("a1", "c1", "2026-01");
-    const { data } = db.missingPayment.createMany.mock.calls[0][0];
+    const { data } = db.missingPayment.createManyAndReturn.mock.calls[0][0];
     expect(data[0].expectedAmount.toString()).toBe("8.33");
     expect(data[0].variance.toString()).toBe("8.33");
   });
 
   it("tolerates duplicates and reports the true created count", async () => {
     db.policy.findMany.mockResolvedValue([dbPolicy("p1"), dbPolicy("p2"), dbPolicy("p3")]);
-    // Simulate a concurrent run having already inserted one row
-    db.missingPayment.createMany.mockResolvedValue({ count: 2 });
+    // Simulate a concurrent run having already inserted one row (p2 skipped)
+    db.missingPayment.createManyAndReturn.mockImplementation(async ({ data }: any) =>
+      returned(data.filter((d: any) => d.policyId !== "p2")),
+    );
     const res = await runReconciliation("a1", "c1", "2026-01");
-    expect(db.missingPayment.createMany).toHaveBeenCalledTimes(1);
-    const args = db.missingPayment.createMany.mock.calls[0][0];
+    expect(db.missingPayment.createManyAndReturn).toHaveBeenCalledTimes(1);
+    const args = db.missingPayment.createManyAndReturn.mock.calls[0][0];
     expect(args.skipDuplicates).toBe(true);
     expect(args.data).toHaveLength(3);
     expect(res.created).toBe(2);
@@ -224,7 +230,7 @@ describe("runReconciliation", () => {
     const p = dbPolicy("p1", { effectiveDate: new Date(Date.UTC(2025, 2, 1)) }, [flat(50, 1), flat(5, 2)]);
     db.policy.findMany.mockResolvedValue([p]);
     await runReconciliation("a1", "c1", "2026-01");
-    const { data } = db.missingPayment.createMany.mock.calls[0][0];
+    const { data } = db.missingPayment.createManyAndReturn.mock.calls[0][0];
     expect(data[0].expectedAmount.toNumber()).toBe(50);
   });
 
@@ -233,8 +239,8 @@ describe("runReconciliation", () => {
     db.policy.findMany.mockResolvedValue([p]);
     await runReconciliation("a1", "c1", "2026-01");
     await runReconciliation("a1", "c1", "2026-02");
-    expect(db.missingPayment.createMany.mock.calls[0][0].data[0].expectedAmount.toNumber()).toBe(50);
-    expect(db.missingPayment.createMany.mock.calls[1][0].data[0].expectedAmount.toNumber()).toBe(5);
+    expect(db.missingPayment.createManyAndReturn.mock.calls[0][0].data[0].expectedAmount.toNumber()).toBe(50);
+    expect(db.missingPayment.createManyAndReturn.mock.calls[1][0].data[0].expectedAmount.toNumber()).toBe(5);
   });
 
   it("skips policies whose effective date is after the period end", async () => {
@@ -243,7 +249,7 @@ describe("runReconciliation", () => {
       dbPolicy("jan31", { effectiveDate: new Date(Date.UTC(2026, 0, 31, 12)) }),
     ]);
     const res = await runReconciliation("a1", "c1", "2026-01");
-    const { data } = db.missingPayment.createMany.mock.calls[0][0];
+    const { data } = db.missingPayment.createManyAndReturn.mock.calls[0][0];
     expect(data.map((d: any) => d.policyId)).toEqual(["jan31"]);
     expect(res.created).toBe(1);
   });
@@ -254,7 +260,7 @@ describe("runReconciliation", () => {
       dbPolicy("mar1", { effectiveDate: new Date(Date.UTC(2028, 2, 1)) }),
     ]);
     await runReconciliation("a1", "c1", "2028-02");
-    const { data } = db.missingPayment.createMany.mock.calls[0][0];
+    const { data } = db.missingPayment.createManyAndReturn.mock.calls[0][0];
     expect(data.map((d: any) => d.policyId)).toEqual(["leap"]);
   });
 
@@ -266,7 +272,7 @@ describe("runReconciliation", () => {
       dbPolicy("feb28", { effectiveDate: new Date("2026-02-28") }),
     ]);
     await runReconciliation("a1", "c1", "2026-02");
-    const { data } = db.missingPayment.createMany.mock.calls[0][0];
+    const { data } = db.missingPayment.createManyAndReturn.mock.calls[0][0];
     expect(data.map((d: any) => d.policyId)).toEqual(["feb28"]);
   });
 
@@ -275,8 +281,8 @@ describe("runReconciliation", () => {
     db.policy.findMany.mockResolvedValue([p]);
     await runReconciliation("a1", "c1", "2026-02");
     await runReconciliation("a1", "c1", "2026-03");
-    expect(db.missingPayment.createMany.mock.calls[0][0].data[0].expectedAmount.toNumber()).toBe(50);
-    expect(db.missingPayment.createMany.mock.calls[1][0].data[0].expectedAmount.toNumber()).toBe(5);
+    expect(db.missingPayment.createManyAndReturn.mock.calls[0][0].data[0].expectedAmount.toNumber()).toBe(50);
+    expect(db.missingPayment.createManyAndReturn.mock.calls[1][0].data[0].expectedAmount.toNumber()).toBe(5);
   });
 
   // ─── Logging & email gate ───
@@ -291,26 +297,61 @@ describe("runReconciliation", () => {
     warn.mockRestore();
   });
 
-  it("sends no email when createMany skipped duplicates", async () => {
+  it("emails only the rows actually created when some were duplicates", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.mocked(sendMissingPaymentDetected).mockResolvedValue(undefined as any);
+    db.user.findMany.mockResolvedValue([{ email: "admin@x.test", notificationPrefs: null }]);
+    db.policy.findMany.mockResolvedValue([dbPolicy("p1"), dbPolicy("p2"), dbPolicy("p3")]);
+    // A concurrent run already inserted p2 → only p1 and p3 come back
+    db.missingPayment.createManyAndReturn.mockImplementation(async ({ data }: any) =>
+      returned(data.filter((d: any) => d.policyId !== "p2")),
+    );
+    const res = await runReconciliation("a1", "c1", "2026-01");
+    expect(res.created).toBe(2);
+    const emailed = vi.mocked(sendMissingPaymentDetected).mock.calls.map((c: any) => c[1].policyNumber);
+    expect(emailed.sort()).toEqual(["PN-p1", "PN-p3"]);
+    const dup = warn.mock.calls.filter((c) => String(c[0]).includes("1 duplicate(s) skipped"));
+    expect(dup).toHaveLength(1);
+    expect(String(dup[0][0]).startsWith("⚠️ [Reconciliation]")).toBe(true);
+    warn.mockRestore();
+  });
+
+  it("sends no email when every row was a duplicate", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     vi.mocked(sendMissingPaymentDetected).mockResolvedValue(undefined as any);
     db.user.findMany.mockResolvedValue([{ email: "admin@x.test", notificationPrefs: null }]);
     db.policy.findMany.mockResolvedValue([dbPolicy("p1"), dbPolicy("p2")]);
-    db.missingPayment.createMany.mockResolvedValue({ count: 1 });
-    await runReconciliation("a1", "c1", "2026-01");
+    db.missingPayment.createManyAndReturn.mockResolvedValue([]);
+    const res = await runReconciliation("a1", "c1", "2026-01");
+    expect(res.created).toBe(0);
     expect(sendMissingPaymentDetected).not.toHaveBeenCalled();
-    expect(String(warn.mock.calls[0][0]).startsWith("⚠️ [Reconciliation]")).toBe(true);
+    expect(warn.mock.calls.some((c) => String(c[0]).includes("2 duplicate(s) skipped"))).toBe(true);
     warn.mockRestore();
   });
 
-  it("emails admins when every row is created", async () => {
+  it("emails admins for every row when all are created", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     vi.mocked(sendMissingPaymentDetected).mockResolvedValue(undefined as any);
     db.user.findMany.mockResolvedValue([{ email: "admin@x.test", notificationPrefs: null }]);
-    db.policy.findMany.mockResolvedValue([dbPolicy("p1")]);
-    await runReconciliation("a1", "c1", "2026-01");
+    db.policy.findMany.mockResolvedValue([dbPolicy("p1"), dbPolicy("p2")]);
+    const res = await runReconciliation("a1", "c1", "2026-01");
+    expect(res).toEqual({ created: 2, updated: 0 });
+    expect(sendMissingPaymentDetected).toHaveBeenCalledTimes(2);
     expect(sendMissingPaymentDetected).toHaveBeenCalledWith(
       "admin@x.test",
-      expect.objectContaining({ policyNumber: "PN-p1" }),
+      expect.objectContaining({ policyNumber: "PN-p1", insuredName: "Insured p1", carrierName: "Carrier" }),
     );
+    const { expectedAmount } = vi.mocked(sendMissingPaymentDetected).mock.calls[0][1] as any;
+    expect(expectedAmount).toBe(100);
+    expect(warn.mock.calls.some((c) => String(c[0]).includes("duplicate(s) skipped"))).toBe(false);
+    warn.mockRestore();
+  });
+
+  it("selects only the scalar fields the email needs from createManyAndReturn", async () => {
+    db.policy.findMany.mockResolvedValue([dbPolicy("p1")]);
+    await runReconciliation("a1", "c1", "2026-01");
+    const args = db.missingPayment.createManyAndReturn.mock.calls[0][0];
+    expect(args.skipDuplicates).toBe(true);
+    expect(args.select).toEqual({ policyId: true, expectedAmount: true });
   });
 });
