@@ -42,7 +42,7 @@
 - Severity: High · Status: FIXED in `ai/fix-004-reconciliation-engine` (pending merge) · Backlog: CT-004 (DONE)
 - Location: `backend/src/lib/reconciliation/engine.ts` (unrounded compare, P2002 aborts batch, today's policy year)
 - Fixed: expected commission rounded to 2dp (ROUND_HALF_UP), so unchanged records are not rewritten each run; `createMany({ skipDuplicates: true })` with `created = result.count`; policy year computed as of the end of the statement period; policies effective after the period are skipped; period and policy-year math in UTC; malformed period logs a warning and falls back to today.
-- Known gaps (not fixed): when duplicates are skipped, no alert emails go out for that batch, so genuinely new rows are never emailed (CT-043). `MissingPayment` rows created by earlier buggy runs for pre-effective periods are not cleaned up (CT-044, needs approval). Case B updates amounts on RESOLVED records but does not reopen them. `statementPeriod` is still an unvalidated `z.string()` upstream (CT-035).
+- Known gaps (not fixed): when duplicates were skipped, no alert emails went out for that batch (fixed by CT-043 in `ai/fix-043-email-new-alerts`; emails now go only to rows actually inserted). `MissingPayment` rows created by earlier buggy runs for pre-effective periods are not cleaned up (CT-044, needs approval). Case B updates amounts on RESOLVED records but does not reopen them. `statementPeriod` is still an unvalidated `z.string()` upstream (CT-035).
 - Verification: mocked Prisma only. The `skipDuplicates` path relies on `@@unique([policyId, statementPeriod])` and is unverified against a real Postgres (CT-040).
 
 ### BUG-008 — Split rounding can overpay; negative FLAT split
@@ -63,10 +63,19 @@
 - Location: `frontend/src/app/(dashboard)/statements/page.tsx` (~L201) links `?review=<id>`; `statements/upload/page.tsx` ignores it.
 
 ### BUG-011 — `validateRequest` validates nothing for four statement/transaction schemas
-- Severity: Medium · Status: SUSPECTED (found in CT-003 review by code reading; not yet proven by a test) · Backlog: CT-036 (also CT-027 for `updateTransactionSchema`)
-- Location: `backend/src/routes/statements.ts` (`statementRowUpdateSchema`, `batchUpdateStatementRowsSchema`, `confirmStatementSchema`); `backend/src/routes/transactions.ts` (`updateTransactionSchema`, ~L13-16)
-- Repro (to verify): `validateRequest` parses `{ body, query, params }`, but these schemas are not wrapped in `body:`, so the parsed shape does not match and validation is effectively skipped. Rows-batch PATCH probably always 400s because `rowIds` is required at top level — verify before treating as confirmed.
-- Expected: schemas validate the request body; invalid bodies get 400.
+- Severity: Medium · Status: FIXED in `ai/fix-036-request-validation` (f783edb, 5d947ad) · Backlog: CT-036 (DONE), CT-027 (DONE)
+- Location: `backend/src/routes/statements.ts` (`statementRowUpdateSchema`, `batchUpdateStatementRowsSchema`, `confirmStatementSchema`); `backend/src/routes/transactions.ts` (`updateTransactionSchema`)
+- Confirmed by test: `validateRequest` parses `{ body, query, params }`, but these schemas were not wrapped in `body:`, so validation was skipped. The rows-batch PATCH (bulk skip-all / un-skip-all in `ReviewTable`) returned 400 for every request because `rowIds` was validated at the top level. This was a user-visible bug.
+- Fixed: the four schemas are wrapped in `body:`; invalid bodies return 400 `{ error: "Validation failed", issues }`. Row fields accept `null` for cleared cells. Batch PATCH normalizes `""` to null for `carrierId` and `matchedPolicyId`. `validateRequest` throws at route build if a schema is mis-shaped (ADR-010).
+- Known gaps (not fixed): batch PATCH does not set `reviewStatus` CORRECTED when financial fields change, unlike single-row PATCH (CT-045). `updateTransactionSchema` rejects `notes: null` (no frontend caller).
+- Expected (now met): schemas validate the request body; invalid bodies get 400.
+
+### BUG-016 — CSV/Excel export formula injection
+- Severity: Medium · Status: FIXED in `ai/fix-007-csv-injection` (328650c, 974e5bb) · Backlog: CT-007 (DONE)
+- Location: `backend/src/utils/export.ts` (`transactionToCSVRow`, `transactionsToCSV`, `transactionsToExcel`, `reportToCSV`, `reportToExcel`); transaction export route `backend/src/routes/transactions.ts`; report export route `backend/src/routes/reports.ts`.
+- Repro (found by code reading): a text cell (e.g. insured name, notes, carrier) starting with `=`, `+`, `-`, `@`, TAB or CR was written unescaped to CSV and xlsx, so spreadsheet apps could evaluate it as a formula. The xlsx cells were not neutralized.
+- Fixed: new exported `escapeCsvCell` prefixes a single `'` to such strings and doubles embedded `"`. Numeric-looking strings (`^-?\d+(\.\d+)?$`) are not prefixed (ADR-011). xlsx string cells are neutralized cell by cell. Pinned by bypass-case tests in `utils/export.test.ts`.
+- Known gaps: the vulnerable `xlsx@0.18.5` package itself is still present (CT-008, needs approval). A text cell such as insured name `-5` is not prefixed (accepted trade-off).
 
 ### BUG-012 — `requireAuth` continues without a user on DB error
 - Severity: Medium · Status: SUSPECTED · Backlog: CT-028

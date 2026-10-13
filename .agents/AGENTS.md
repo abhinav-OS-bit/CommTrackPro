@@ -85,7 +85,7 @@ backend/src/
 │   └── webhooks.ts           # /api/webhooks — LemonSqueezy webhook (raw body)
 ├── middleware/
 │   ├── auth.ts               # requireAuth (JWT verify + Redis cache), requireRole
-│   ├── validate.ts           # validateRequest(zodSchema) — validates body/query/params
+│   ├── validate.ts           # validateRequest(zodSchema) — validates body/query/params; schema must be wrapped in those keys (ADR-010)
 │   └── requireActivePlan.ts  # Blocks writes for expired trials
 ├── lib/
 │   ├── prisma.ts             # PrismaClient singleton (cached in globalThis for dev HMR)
@@ -100,7 +100,7 @@ backend/src/
     ├── get-agency.ts          # getAgencyContext(req, res) → { agencyId, userId, planTier }
     ├── plan-limits.ts         # PLAN_LIMITS map + check functions
     ├── background.ts          # Background task helpers
-    └── export.ts              # CSV/Excel export utilities
+    └── export.ts              # CSV/Excel export utilities; escapeCsvCell for formula-safe cells (ADR-011)
 ```
 
 ### 3.2 Frontend (`frontend/src/`)
@@ -185,6 +185,8 @@ frontend/src/
 - **New env vars**: Add to `backend/src/env.ts` Zod schema first, then to `.env`.
 - **Webhooks**: The `/api/webhooks` route is mounted BEFORE `express.json()` because it needs raw body for signature verification.
 - **File uploads**: Use `multer` middleware for multipart uploads (statements).
+- **Request validation (CT-036, ADR-010)**: Every schema passed to `validateRequest` MUST wrap its fields in `body`, `query` or `params`. A schema with any other top-level key validates nothing. `assertRequestSchemaShape` runs when `validateRequest(schema)` is called, so a mis-shaped schema throws at route build and the server fails to start. Invalid input returns 400 `{ error: "Validation failed", issues }`.
+- **CSV/Excel output (CT-007, ADR-011)**: Any new CSV or Excel output MUST escape cells with `escapeCsvCell` from `utils/export.ts`, and neutralize xlsx string cells the same way (`neutralizeSheet`). Do not interpolate raw cell text into CSV (`"${c}"`).
 
 ### 4.3 Frontend Patterns
 - **Data fetching**: ALL API calls go through `src/lib/api.ts` (typed `apiFetch<T>` wrapper). NEVER use `fetch()` directly in components.
@@ -411,7 +413,7 @@ cd e2e && npx playwright test
 - **Row-to-transaction linking uses raw SQL (ADR-004).** Confirm links rows to transactions with `$executeRaw` (`unnest`, 5000-row chunks) in `lib/statements/confirm.ts`. This has not yet been run against a real Postgres. Do not change it without an integration test (CT-040).
 - **Commission splits (CT-005, ADR-007).** `producerAmount + agencyNet === total` exactly at 2dp. Half-up rounding is applied once, to the producer share, computed on the magnitude; the remainder goes to the agency. Chargebacks (negative totals) are symmetric. FLAT on a negative total is `sign × min(flat, |total|)`, so the producer bears at most the flat amount. `-0` is normalised to 0.
 - **Reconciliation dates and rounding (CT-004, ADR-008).** Period and policy-year math use UTC (effective dates are stored as UTC midnight). Use `calculatePolicyYear(effectiveDate, asOf?)` and `periodEndDate("YYYY-MM")`. Expected commission is rounded to 2dp (ROUND_HALF_UP) before comparison. `MissingPayment` creation uses `createMany({ skipDuplicates: true })`, which relies on `@@unique([policyId, statementPeriod])`.
-- **Client IDs must belong to the caller's agency.** Covers `carrierId` and `matchedPolicyId` on statement upload, row PATCH, batch PATCH and confirm, and `producerId` on policy create/update and transaction PATCH (400 `Invalid producerId`). Input shape checks for IDs live in `utils/id-input.ts`. Rows stored before these checks are not re-checked.
+- **Client IDs must belong to the caller's agency.** Covers `carrierId` and `matchedPolicyId` on statement upload, row PATCH, batch PATCH and confirm, and `producerId` on policy create/update and transaction PATCH (a foreign or unknown ID returns 400 `Invalid producerId`; a non-string `producerId` fails schema validation with 400 `Validation failed`). Input shape checks for IDs live in `utils/id-input.ts`. Rows stored before these checks are not re-checked.
 
 ### Authorization
 - Mutating routes apply `requireRole` per the ADR-002 matrix (see §6 role requirements). Do not add a mutating route without a role guard.
@@ -428,6 +430,7 @@ cd e2e && npx playwright test
 14. **Type definitions**: Frontend types mirror Prisma schema in `src/types/index.ts`. API response types live in `src/lib/api.ts`. Keep them in sync.
 15. **Preserve existing comments** — do not remove existing inline documentation, section separators, or JSDoc comments.
 16. **New routes**: Always add to `backend/src/routes/index.ts` and create corresponding `api.ts` functions + hook.
+17. **Request schemas and exports**: `validateRequest` schemas must be wrapped in `body`/`query`/`params` (ADR-010). CSV/Excel cells must go through `escapeCsvCell` (ADR-011). See §4.2.
 
 ---
 

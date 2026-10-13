@@ -13,6 +13,9 @@ All notable changes made by the AI team. Format: [Keep a Changelog](https://keep
 - `utils/id-input.ts`: validates client-supplied ID input (CT-003, ai/fix-003-authz-hardening)
 - `middleware/jobAuth.ts` `requireJobSecret`: guards all `/api/jobs/*` routes (CT-006, ai/fix-006-cron-auth)
 - `calculatePolicyYear(effectiveDate, asOf?)` and exported `periodEndDate("YYYY-MM")` (CT-004, ai/fix-004-reconciliation-engine)
+- `escapeCsvCell` in `utils/export.ts`: the shared CSV cell escaper for transaction and report exports; it also neutralizes formula-like text (CT-007, ai/fix-007-csv-injection)
+- `assertRequestSchemaShape` in `middleware/validate.ts`: `validateRequest` throws at route build if a schema has top-level keys other than `body`, `query` or `params` (CT-036, ai/fix-036-request-validation)
+- `routes/validation.test.ts`: request schema tests; the shape check loads `routes/index.ts`, so every mounted router is checked (CT-036, ai/fix-036-request-validation)
 
 ### Changed
 - Statement confirm is accepted only from `NEEDS_REVIEW`; any other status returns 409 (CT-001, ai/fix-001-confirm-integrity)
@@ -31,6 +34,12 @@ All notable changes made by the AI team. Format: [Keep a Changelog](https://keep
 - Reconciliation: all period and policy-year date math is UTC (effective dates are stored as UTC midnight). `calculatePolicyYear` defaults to UTC getters. A malformed statement period logs a warning and falls back to today (CT-004, ai/fix-004-reconciliation-engine)
 - Splits: producer and agency amounts sum to the total exactly at 2dp; the rounding remainder goes to the agency. Chargebacks are rounded symmetrically. FLAT values are rounded to 2dp (CT-005, ai/fix-005-split-rounding)
 - Behaviour change: a FLAT split on a negative (chargeback) total is now `sign × min(flat, |total|)`. The producer no longer absorbs the whole chargeback, so producer chargeback totals on statements, PDFs and reports are smaller than before (ADR-007) (CT-005, ai/fix-005-split-rounding)
+- Behaviour change: transaction and report CSV/Excel text cells that start with `=`, `+`, `-`, `@`, TAB or CR get a leading `'`. Legitimate text such as `+1 555…`, `-Smith` or `@home` now shows the `'` in exports. Numeric-looking values such as `-12.50` are not prefixed (CT-007, ai/fix-007-csv-injection; ADR-011)
+- Behaviour change: `PATCH /api/statements/:id/rows/:rowId`, `PATCH /api/statements/:id/rows-batch`, `POST /api/statements/:id/confirm` and `PATCH /api/transactions/:id` now validate the request body. Invalid bodies return 400 `{ error: "Validation failed", issues }` (CT-036, CT-027, ai/fix-036-request-validation; ADR-010)
+- Statement row PATCH and batch PATCH accept `null` for cleared fields (`parsed*` fields, `parsedPaymentType`, `matchedPolicyId`, `carrierId`); confirm accepts `carrierId: null` (CT-036, ai/fix-036-request-validation)
+- Transaction PATCH: a non-string `producerId` now returns 400 `Validation failed`. Foreign or unknown IDs still return 400 `Invalid producerId` (CT-036, ai/fix-036-request-validation)
+- Batch row PATCH converts `""` to null for `carrierId` and `matchedPolicyId`, as the single-row PATCH does (CT-036, ai/fix-036-request-validation)
+- Reconciliation: `created` counts the rows returned by `createManyAndReturn({ skipDuplicates: true })`. A warning is logged when some rows were skipped as duplicates (CT-043, ai/fix-043-email-new-alerts)
 
 ### Fixed
 - Statement confirm can no longer double-post: a repeated confirm returns 409 and the claim is atomic. Verified with mocked Prisma only; real concurrency not yet tested (CT-001, ai/fix-001-confirm-integrity) — BUG-001
@@ -41,8 +50,12 @@ All notable changes made by the AI team. Format: [Keep a Changelog](https://keep
 - Reconciliation no longer rewrites unchanged `MissingPayment` records on every run (2dp compare) (CT-004, ai/fix-004-reconciliation-engine) — BUG-007
 - Reconciliation uses `createMany({ skipDuplicates: true })` and counts `created` from the result, so a duplicate no longer aborts the batch with P2002. Relies on `@@unique([policyId, statementPeriod])`; not yet verified against a real Postgres (CT-004, ai/fix-004-reconciliation-engine) — BUG-007
 - Split rounding can no longer overpay a cent; e.g. total 0.01 at 50% gives 0.01 producer + 0.00 agency (CT-005, ai/fix-005-split-rounding) — BUG-008
+- Bulk statement row PATCH (`rows-batch`, used by skip-all and un-skip-all in `ReviewTable`) returned 400 for every request because `rowIds` was validated at the top level. It now works, and the four unvalidated request schemas are validated (CT-036, ai/fix-036-request-validation) — BUG-011
+- Reconciliation: a batch with a skipped duplicate sent no alert emails, so its genuinely new missing payments were never emailed. Emails now go only to rows actually inserted (CT-043, ai/fix-043-email-new-alerts) — follow-up to BUG-007
+- Report CSV showed the literal text `null` or `undefined` for empty fields; empty fields now export as `""` (CT-007, ai/fix-007-csv-injection)
 
 ### Security
+- CSV/Excel formula injection: transaction and report exports neutralize text cells that start with `= + - @`, TAB or CR, and double embedded `"` (CT-007, ai/fix-007-csv-injection) — BUG-016. The vulnerable `xlsx@0.18.5` package is still present (CT-008)
 - Untracked `e2e/storageState.json` (contained a Supabase session cookie; still present in git history — CT-026) (ai/chore-baseline-wip)
 - Client-supplied `producerId` (CT-003, ai/fix-003-authz-hardening), statement `carrierId`/`matchedPolicyId` on upload, row PATCH, batch PATCH and confirm, and unscoped policy lookups (CT-001, ai/fix-001-confirm-integrity) must belong to the caller's agency. Foreign IDs are rejected. Existing rows saved before this change are not re-checked. — BUG-005
 - Job endpoints (`/api/jobs/check-renewals`, `weekly-summary`, `update-policy-years`, `keep-alive`) fail closed: 503 when `JOB_SECRET` is unset, 401 on a wrong secret. The secret is compared with `timingSafeEqual`; `Authorization: Bearer <secret>` (Vercel Cron) is accepted as well as `x-job-secret` (CT-006, ai/fix-006-cron-auth) — BUG-009 (ADR-009)

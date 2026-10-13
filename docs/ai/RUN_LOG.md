@@ -83,3 +83,49 @@ One entry per cycle, newest last.
   - CT-026: purge `e2e/storageState.json` from git history (user action).
   - CT-044: cleanup of stale MissingPayment rows (data change).
   - Deploy environment: `CRON_SECRET` on Vercel, `JOB_SECRET` in all environments.
+
+## Cycle 3 — Export injection, request validation and alert emails (2026-10-14)
+- **Done (branches and commits):**
+  - CT-007 DONE on `ai/fix-007-csv-injection` (328650c, 974e5bb): `escapeCsvCell` for transaction and report CSV/Excel exports; xlsx string cells neutralized; BUG-016 (new). ADR-011.
+  - CT-036 DONE on `ai/fix-036-request-validation` (f783edb, 5d947ad), based on `ai/integration-cycle1`: four schemas wrapped in `body:`; shape guard throws at route build (ADR-010, supersedes ADR-005); BUG-011. CT-027 delivered in the same branch.
+  - CT-043 DONE on `ai/fix-043-email-new-alerts` (5a983cd), stacked on `ai/fix-004-reconciliation-engine`: emails only for rows actually inserted (`createManyAndReturn`).
+  - `ai/integration-cycle3` = `ai/integration-cycle2` + CT-007 + CT-043 + CT-036 (b7f9e62) as a rehearsal, no conflicts. **Not intended to be merged as-is**; user decides. Integration ran in worktree `../CommTrackPro-int3`.
+  - Merge order constraints: CT-004 before CT-043; CT-001/002/003 before CT-036.
+- **Review loops:** CT-007: 1 loop (sonnet review asked for bypass-class tests; added). CT-043: 0 loops (sonnet approved, no changes). CT-036: 1 loop (opus review: batch `""` to null; shape-test coverage across all mounted routers).
+- **Metrics:**
+  - Tests: 186 → 262 (0 todo). Identical under TZ=UTC, America/New_York and Asia/Kolkata. The cycle-2 entry recorded 1 todo, but no `it.todo` exists in the tree at `ai/integration-cycle2` or at HEAD, so the todo count is 0 here. See caveats.
+  - Gates on `ai/integration-cycle3`: backend and frontend `tsc` clean; backend build clean. Frontend build not rerun (no frontend files changed). e2e never run.
+  - Bugs: 11 of 16 fixed on branches (BUG-001 to BUG-009, BUG-011, BUG-016). 5 open: BUG-010 (frontend resume, CT-010), BUG-012 (requireAuth DB error, CT-028), BUG-013 (row PATCH race, CT-037), BUG-014 (float total, CT-038), BUG-015 (409 toast, CT-039). BUG-011 went from SUSPECTED to FIXED with a test.
+  - Backlog: CT-045 added (batch row PATCH does not set CORRECTED on financial changes; found in CT-036 review).
+- **Failed / surprises:**
+  - The rows-batch PATCH returned 400 for every request before this cycle. This was the user-visible symptom of BUG-011 (bulk skip-all and un-skip-all in `ReviewTable`). It is now confirmed by test and fixed.
+  - The shape guard makes a mis-shaped schema fail at server start, not at request time. This is deliberate (ADR-010).
+  - The export change alters existing output: legitimate text starting with `+`, `-` or `@` gets a visible leading `'`, and report null fields export as empty cells instead of `null`/`undefined`.
+  - The cycle used the roster agent types `code-reviewer` and `docs-writer` for the first time. Empty `PLACEHOLDER` hand-backs did not recur.
+- **Model usage:** opus for development of CT-036 and CT-043, and for the review of CT-036. sonnet for development of CT-007, and for the reviews of CT-007 and CT-043. haiku for docs.
+- **Caveats:**
+  - All tests use mocked Prisma. `createManyAndReturn` with `skipDuplicates` relies on `@@unique([policyId, statementPeriod])` and is not verified against a real Postgres (CT-040). The cycle-1 raw SQL is also still unverified.
+  - Export escaping does not replace the vulnerable `xlsx@0.18.5` package (CT-008, needs approval). A text cell that looks numeric (e.g. insured name `-5`) is not prefixed. This is an accepted trade-off (ADR-011).
+  - CT-036 changes which requests are accepted. Invalid bodies on four routes now return 400 `Validation failed`. Frontend toasts show "Validation failed".
+  - `updateTransactionSchema` rejects `notes: null`. No frontend caller sends it today.
+  - e2e never run (destructive; forbidden for the AI team). Frontend build not rerun this cycle.
+- **Lessons:**
+  - The rows-batch bug (BUG-011) existed from cycle 1 until this cycle with no failing test. The fix adds route-level tests that exercise the mounted routers, and the shape guard makes a mis-shaped schema fail at startup.
+  - Stacked base branches avoided conflicts. The cost is a merge-order constraint that must be written into BACKLOG.
+- **Proposed cycle 4 priorities:**
+  1. CT-010 and CT-011: frontend resume-review (BUG-010) and `ParseProgress` timeout and error state.
+  2. CT-012: `requireActivePlan` checks `agency.isActive`, with coverage.
+  3. CT-013 and CT-014: parser regex hardening (ReDoS) and quoted CSV fields and chunk order.
+  4. CT-015 and CT-016: upload filename sanitization, and rate limiters fail closed.
+  5. CT-017: guard `wipe_db.js` against non-local databases.
+  6. CT-018: webhook event-id idempotency.
+  7. CT-028, CT-029, CT-035: `requireAuth` 503 on DB error, onboarding PATCH role, upload period validation.
+  - Not in the list above: CT-045 (Low).
+- **Items needing user approval (not started):**
+  - CT-040: disposable test database.
+  - CT-008 and CT-009: dependency upgrades (`xlsx`, `next`, `multer`).
+  - CT-022: helmet and Next security headers (dependency).
+  - CT-021: CI workflow (`.github/`).
+  - CT-024: cron trigger on VPS (prod config).
+  - CT-026: purge `e2e/storageState.json` from git history (user action).
+  - Deploy environment: `JOB_SECRET` in all environments and Vercel `CRON_SECRET` set to the same value.

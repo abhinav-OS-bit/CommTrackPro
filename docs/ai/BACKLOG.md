@@ -43,7 +43,7 @@ Order: CT-004 ∥ CT-005 ∥ CT-006 (all based on `ai/chore-baseline-wip`, indep
 
 ### CT-004 — Reconciliation engine (BUG-007)
 - AC: expected commission rounded to 2dp (ROUND_HALF_UP) before compare; unchanged records not rewritten; `createMany({ skipDuplicates: true })` with `created = result.count`; policy year computed as of the end of the statement period; policies effective after the period skipped; malformed period logs a warning and falls back to today; period/policy-year math in UTC. Reopen/resolve logic and emails unchanged.
-- Known gaps (see CT-043, CT-044): when duplicates are skipped, no alert emails go out for the batch; stale `MissingPayment` rows from earlier runs not cleaned up; Case B updates amounts on RESOLVED records but does not reopen them; `statementPeriod` is still an unvalidated `z.string()` upstream (CT-035).
+- Known gaps (see CT-044; the duplicate-email gap was fixed by CT-043): stale `MissingPayment` rows from earlier runs not cleaned up; Case B updates amounts on RESOLVED records but does not reopen them; `statementPeriod` is still an unvalidated `z.string()` upstream (CT-035).
 - Files: `backend/src/lib/reconciliation/engine.ts`, `backend/src/lib/policyYear.ts` (`calculatePolicyYear` gains `asOf`).
 - Note: tests are mocked. `skipDuplicates` relies on `@@unique([policyId, statementPeriod])` and is not verified against real Postgres (CT-040).
 
@@ -57,10 +57,31 @@ Order: CT-004 ∥ CT-005 ∥ CT-006 (all based on `ai/chore-baseline-wip`, indep
 - AC: new `backend/src/middleware/jobAuth.ts` `requireJobSecret` on `check-renewals`, `weekly-summary`, `update-policy-years`, `keep-alive`; 503 when `JOB_SECRET` unset/empty (fails closed; `JOB_SECRET` stays optional in `env.ts` to avoid boot failure, ADR-009); accepts `x-job-secret` or `Authorization: Bearer`; sha256 + `timingSafeEqual`; 401 otherwise.
 - Files: `backend/src/middleware/jobAuth.ts`, `backend/src/routes/jobs.ts`.
 
+## Cycle 3 (approved 2026-10-14)
+| ID | Type | Sev | Effort | Status | Branch | Summary |
+|---|---|---|---|---|---|---|
+| CT-007 | security | Medium | S | DONE | `ai/fix-007-csv-injection` (328650c, 974e5bb) | CSV/Excel export formula injection: `escapeCsvCell` for transaction and report exports; xlsx string cells neutralized (BUG-016, ADR-011) |
+| CT-036 | bug | Medium | S | DONE | `ai/fix-036-request-validation` (f783edb, 5d947ad) | Wrap `statementRowUpdateSchema`, `batchUpdateStatementRowsSchema`, `confirmStatementSchema`, `updateTransactionSchema` in `body:` so `validateRequest` validates (BUG-011, ADR-005 superseded by ADR-010). Batch PATCH normalizes `""` to null |
+| CT-027 | bug | Medium | S | DONE | `ai/fix-036-request-validation` (f783edb) | `updateTransactionSchema` not wrapped in `body:` (`transactions.ts`); delivered with CT-036 |
+| CT-043 | bug | Medium | S | DONE | `ai/fix-043-email-new-alerts` (5a983cd; stacked on `ai/fix-004-reconciliation-engine`) | Reconciliation emails only rows actually inserted: `createManyAndReturn({ skipDuplicates: true })` (follow-up to CT-004) |
+| CT-045 | bug | Low | S | TODO | — | Batch row PATCH (`rows-batch`) does not set `reviewStatus` CORRECTED when financial fields change; single-row PATCH does. Found in CT-036 review (`statements.ts`) |
+
+Order: CT-007 (on baseline) ∥ CT-036 (on `ai/integration-cycle1`) ∥ CT-043 (on `ai/fix-004-reconciliation-engine`). Merge order: CT-004 before CT-043; CT-001/002/003 before CT-036.
+Rehearsal merge: `ai/integration-cycle3` = `ai/integration-cycle2` + CT-007 + CT-043 + CT-036, no conflicts. Not intended to be merged as-is; user decides.
+
+Known gaps after cycle 3: `updateTransactionSchema` rejects `notes: null` (no frontend caller). The upload metadata schema is still parsed inside its handler (unchanged). Export escaping does not fix the vulnerable `xlsx@0.18.5` itself (CT-008).
+
+### CT-036 — Request schema wrapping (BUG-011, CT-027)
+- AC: `validateRequest` schemas wrap fields in `body:` (`statements.ts`, `transactions.ts`); invalid bodies return 400 `{ error: "Validation failed", issues }`; the rows-batch PATCH (`rows-batch`) accepts a valid body; row fields accept `null` for cleared cells; `validateRequest` throws at route build for a mis-shaped schema (ADR-010); shape test loads `routes/index.ts` so every mounted router is checked.
+- Verified by test: rows-batch PATCH returned 400 for every request before the fix.
+
+### CT-043 — Alerts for newly inserted rows only
+- AC: `createManyAndReturn({ skipDuplicates: true, select: { policyId, expectedAmount } })`; emails sent only for returned rows; `created` = returned count; duplicate warning when fewer rows return; no new queries for email data.
+- Note: relies on `@@unique([policyId, statementPeriod])` (CT-040 for a real Postgres check).
+
 ## Later cycles (prioritized)
 | ID | Type | Sev | Effort | Summary | Notes |
 |---|---|---|---|---|---|
-| CT-007 | security | Medium | S | CSV export: escape `"`, neutralize leading `= + - @` (**next**) | `utils/export.ts` |
 | CT-008 | security | High | M | Replace `xlsx@0.18.5` | NEEDS APPROVAL (dep) |
 | CT-009 | security | Critical | S | Upgrade `next` past advisory; `multer` > 2.2.0; `npm audit fix` | NEEDS APPROVAL (dep versions) |
 | CT-010 | bug | Medium | M | Frontend: resume review via `/statements/upload?review=<id>` | BUG-010 |
@@ -80,7 +101,6 @@ Order: CT-004 ∥ CT-005 ∥ CT-006 (all based on `ai/chore-baseline-wip`, indep
 | CT-024 | ops | Medium | S | Trigger cron jobs on VPS deployment | NEEDS APPROVAL (prod config) |
 | CT-025 | chore | Low | S | Fix `e2e` `test` script; refresh PRD status table | |
 | CT-026 | security | High | — | Purge `e2e/storageState.json` from git history | **User action** (history rewrite); revoke done by user |
-| CT-027 | bug | Medium | S | `updateTransactionSchema` in transactions.ts not wrapped in `body:` so `validateRequest` validates nothing for PATCH /transactions/:id | found in CT-003 review (`transactions.ts:13-16`) |
 | CT-028 | security | Medium | S | `requireAuth` calls `next()` without `dbUser` on DB error; inactive users may reach routes with own lookups (`/me`, `/profile`, onboarding). Return 503 | `middleware/auth.ts:186-189` |
 | CT-029 | security | Low | S | `PATCH /onboarding/complete` lets VIEWER flip `onboardingCompleted` (ADR-002 "never VIEWER") | `onboarding.ts:138` |
 | CT-030 | bug | Medium | S | Frontend: deactivated user gets 403 on `/me` and sees broken dashboard instead of sign-out; `useUser.ts:31`, `api.ts:63` | |
@@ -89,12 +109,10 @@ Order: CT-004 ∥ CT-005 ∥ CT-006 (all based on `ai/chore-baseline-wip`, indep
 | CT-033 | security | Low | S | Cache race: in-flight `requireAuth` can re-cache `isActive:true` after `invalidateUserCache` (≤5 min) | `auth.ts:177`, `team.ts:247` |
 | CT-034 | test | Low | S | Tests for producerId 400 paths and inactive user on `requireRole` fallback path | |
 | CT-035 | bug | Medium | S | Upload `statementPeriod` validated only as `z.string()`; a bad value now 400s at confirm (CT-002) with no way to correct. Validate with YYYY-MM regex at upload | `statements.ts:66,480` — unblocked: CT-002 added `lib/statementPeriod.ts` |
-| CT-036 | bug | Medium | S | `validateRequest` schema wrapping: `statementRowUpdateSchema`, `batchUpdateStatementRowsSchema`, `confirmStatementSchema`, `updateTransactionSchema` not wrapped in `body:` so validation is a no-op (BUG-011). Verify rows-batch PATCH 400 (`rowIds` top-level) first. See ADR-005 | `statements.ts`, `transactions.ts` |
 | CT-037 | bug | Medium | S | Row PATCH checks status then writes non-atomically vs confirm; make the write conditional on status (BUG-013) | `statements.ts` |
 | CT-038 | bug | Medium | S | `totalAmount` computed as float sum; use Decimal (BUG-014) | `statements.ts` |
 | CT-039 | bug | Low | S | Frontend: confirm 409 shown as error toast with no refresh/redirect (BUG-015) | `statements/upload/page.tsx:83-84` |
 | CT-040 | test | Medium | M | Integration test of confirm + raw-SQL row→transaction link against a disposable Postgres (ADR-004). **NEEDS APPROVAL** (test DB — never the real one) | `lib/statements/confirm.ts` |
 | CT-041 | chore | Low | S | Rename leftover producer-flavoured names in confirm; dedupe carrier checks | `lib/statements/confirm.ts` |
 | CT-042 | bug | Low | S | `producers.ts` PDF totals use a float `reduce` over `producerAmount` (Decimal values after CT-005); sum with Decimal (follow-up to BUG-014) | `routes/producers.ts` |
-| CT-043 | bug | Medium | S | Reconciliation: email only newly created rows. Switch to `createManyAndReturn({ skipDuplicates: true })` and send alerts for returned rows; today, a batch with any skipped duplicate sends no alerts for its genuinely new rows (follow-up to CT-004) | `lib/reconciliation/engine.ts` |
 | CT-044 | chore | Low | S | One-time cleanup script/report for `MissingPayment` rows created by earlier buggy runs for periods before the policy's effective date. **NEEDS APPROVAL** (data change; never run without user sign-off) | `lib/reconciliation/engine.ts`, data |
