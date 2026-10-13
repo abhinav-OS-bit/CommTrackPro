@@ -12,8 +12,10 @@ const router = Router();
 
 // ─── Zod Schemas ─────────────────────────────────────────────────────────────
 const updateTransactionSchema = z.object({
-  notes: z.string().optional(),
-  producerId: z.string().nullable().optional(),
+  body: z.object({
+    notes: z.string().optional(),
+    producerId: z.string().nullable().optional(),
+  }),
 });
 
 const listTransactionsSchema = z.object({

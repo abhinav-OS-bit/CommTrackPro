@@ -41,12 +41,13 @@ import {
 const router = Router();
 
 // ─── Zod Schemas ─────────────────────────────────────────────────────────────
-const statementRowUpdateSchema = z.object({
-  parsedPolicyNumber: z.string().optional(),
-  parsedInsuredName: z.string().optional(),
-  parsedProductType: z.string().optional(),
-  parsedPremium: z.number().optional(),
-  parsedCommission: z.number().optional(),
+// Row fields the review table edits; cleared cells are sent as null.
+const statementRowFieldsSchema = z.object({
+  parsedPolicyNumber: z.string().nullable().optional(),
+  parsedInsuredName: z.string().nullable().optional(),
+  parsedProductType: z.string().nullable().optional(),
+  parsedPremium: z.number().nullable().optional(),
+  parsedCommission: z.number().nullable().optional(),
   parsedPaymentType: z
     .enum([
       "NEW_BUSINESS",
@@ -56,6 +57,7 @@ const statementRowUpdateSchema = z.object({
       "CHARGEBACK",
       "ADJUSTMENT",
     ])
+    .nullable()
     .optional(),
   matchedPolicyId: z.string().nullable().optional(),
   carrierId: z.string().nullable().optional(),
@@ -64,13 +66,24 @@ const statementRowUpdateSchema = z.object({
     .optional(),
 });
 
-const batchUpdateStatementRowsSchema = z.object({
-  rowIds: z.array(z.string()).min(1, "rowIds must be a non-empty array"),
-  data: statementRowUpdateSchema,
+const statementRowUpdateSchema = z.object({
+  body: statementRowFieldsSchema,
 });
 
+const batchUpdateStatementRowsSchema = z.object({
+  body: z.object({
+    rowIds: z.array(z.string()).min(1, "rowIds must be a non-empty array"),
+    data: statementRowFieldsSchema,
+  }),
+});
+
+// Body is omitted entirely when no carrierId is chosen
 const confirmStatementSchema = z.object({
-  carrierId: z.string().optional(),
+  body: z
+    .object({
+      carrierId: z.string().nullable().optional(),
+    })
+    .optional(),
 });
 
 const uploadMetadataSchema = z.object({
@@ -855,6 +868,11 @@ router.patch(
           updateData[key] = data[key];
         }
       }
+      // Same "" → null clearing as the single-row PATCH (avoids FK errors)
+      if (updateData.matchedPolicyId !== undefined)
+        updateData.matchedPolicyId = updateData.matchedPolicyId || null;
+      if (updateData.carrierId !== undefined)
+        updateData.carrierId = updateData.carrierId || null;
 
       await prisma.statementRow.updateMany({
         where: {
