@@ -208,7 +208,7 @@ export async function runReconciliation(
  * Calculate expected monthly commission for a policy based on its carrier's
  * commission schedule.
  */
-function calculateExpectedCommission(policy: any): Prisma.Decimal | null {
+export function calculateExpectedCommission(policy: any): Prisma.Decimal | null {
   const schedules = policy.carrier.schedules as any[];
   if (!schedules.length) return null;
 

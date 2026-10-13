@@ -98,7 +98,7 @@ export async function calculateSplit(
 }
 
 /** Shared logic: pick the best-matching rule and compute the split amounts. */
-function applyRule(
+export function applyRule(
   rules: any[],
   agencyCommission: number,
 ): { producerAmount: number; agencyNet: number } {

@@ -164,7 +164,7 @@ async function callLLM(
   throw new Error("Unreachable");
 }
 
-function parseNumber(val: string | undefined | null): number | null {
+export function parseNumber(val: string | undefined | null): number | null {
   if (!val) return null;
   const cleaned = val.replace(/[$,\s]/g, "").trim();
   if (!cleaned || cleaned === "-" || cleaned === "N/A") return null;
@@ -207,7 +207,7 @@ function classifyPaymentType(
   return null;
 }
 
-function normalizeDate(val: string | undefined | null): string | null {
+export function normalizeDate(val: string | undefined | null): string | null {
   if (!val) return null;
   const trimmed = val.trim();
   // Already YYYY-MM-DD

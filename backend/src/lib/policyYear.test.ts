@@ -1,0 +1,32 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { calculatePolicyYear } from "./policyYear";
+
+describe("calculatePolicyYear", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 5, 15));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("returns 1 for a policy effective this month", () => {
+    expect(calculatePolicyYear(new Date(2026, 5, 1))).toBe(1);
+  });
+
+  it("returns 1 for 11 months elapsed", () => {
+    expect(calculatePolicyYear(new Date(2025, 6, 1))).toBe(1);
+  });
+
+  it("returns 2 at 12 months elapsed", () => {
+    expect(calculatePolicyYear(new Date(2025, 5, 1))).toBe(2);
+  });
+
+  it("returns 3 at 24 months elapsed", () => {
+    expect(calculatePolicyYear(new Date(2024, 5, 1))).toBe(3);
+  });
+
+  it("returns 1 for a future effective date", () => {
+    expect(calculatePolicyYear(new Date(2027, 0, 1))).toBe(1);
+  });
+});
