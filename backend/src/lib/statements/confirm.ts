@@ -1,5 +1,5 @@
 import type { Prisma } from "@prisma/client";
-import { resolveProducerIdInput as resolveIdInput } from "../../utils/producer-id";
+import { resolveIdInput } from "../../utils/id-input";
 
 // ─── Errors ──────────────────────────────────────────────────────────────────
 
@@ -49,6 +49,38 @@ export async function claimStatementForConfirm(
   });
   if (count !== 1) {
     throw new ConfirmConflictError("Statement already confirmed");
+  }
+}
+
+// ─── Bulk row posting ────────────────────────────────────────────────────────
+
+/** Rows per bulk statement — keeps bind params well under Postgres' 65535. */
+export const ROW_LINK_CHUNK_SIZE = 5000;
+
+/**
+ * Inside the confirm transaction: links each posted row to its transaction and
+ * marks exactly those rows CONFIRMED (not a live status re-evaluation, so a row
+ * edited after the snapshot can't be confirmed without a transaction).
+ * One bulk UPDATE per chunk instead of one UPDATE per row.
+ */
+export async function markRowsPosted(
+  tx: Pick<Prisma.TransactionClient, "$executeRaw" | "statementRow">,
+  statementId: string,
+  mapping: Array<{ rowId: string; txId: string }>,
+): Promise<void> {
+  for (let i = 0; i < mapping.length; i += ROW_LINK_CHUNK_SIZE) {
+    const chunk = mapping.slice(i, i + ROW_LINK_CHUNK_SIZE);
+    const rowIds = chunk.map((m) => m.rowId);
+    const txIds = chunk.map((m) => m.txId);
+    await tx.$executeRaw`
+      UPDATE "StatementRow" AS r
+      SET "transactionId" = v.tid
+      FROM unnest(${rowIds}::text[], ${txIds}::text[]) AS v(rid, tid)
+      WHERE r."id" = v.rid AND r."statementId" = ${statementId}`;
+    await tx.statementRow.updateMany({
+      where: { id: { in: rowIds }, statementId },
+      data: { reviewStatus: "CONFIRMED" },
+    });
   }
 }
 

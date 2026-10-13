@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { resolveProducerIdInput } from "./producer-id";
+import { resolveProducerIdInput } from "./id-input";
 
 describe("resolveProducerIdInput", () => {
   it("treats undefined, null and empty string as clear", () => {

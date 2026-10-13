@@ -6,6 +6,8 @@ import {
   findForeignCarrierIds,
   findForeignPolicyIds,
   findInvalidRowReference,
+  markRowsPosted,
+  ROW_LINK_CHUNK_SIZE,
 } from "./confirm";
 
 // NOTE: these tests drive the helpers with a mocked Prisma client. They prove
@@ -149,5 +151,50 @@ describe("findInvalidRowReference", () => {
         carrierId: { not: "x" },
       }),
     ).toBe("Invalid carrierId");
+  });
+});
+
+describe("markRowsPosted", () => {
+  function mockTx() {
+    return {
+      $executeRaw: vi.fn().mockResolvedValue(0),
+      statementRow: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
+    };
+  }
+
+  it("links all rows with ONE bulk statement and confirms exactly those rows", async () => {
+    const tx = mockTx();
+    await markRowsPosted(tx as any, "s1", [
+      { rowId: "r1", txId: "t1" },
+      { rowId: "r2", txId: "t2" },
+    ]);
+    expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
+    const [strings, ...values] = tx.$executeRaw.mock.calls[0];
+    expect(strings.join("?")).toMatch(/UPDATE "StatementRow"/);
+    expect(strings.join("?")).toMatch(/unnest/);
+    expect(values).toEqual([["r1", "r2"], ["t1", "t2"], "s1"]);
+    expect(tx.statementRow.updateMany).toHaveBeenCalledWith({
+      where: { id: { in: ["r1", "r2"] }, statementId: "s1" },
+      data: { reviewStatus: "CONFIRMED" },
+    });
+  });
+
+  it("chunks very large statements", async () => {
+    const tx = mockTx();
+    const mapping = Array.from({ length: ROW_LINK_CHUNK_SIZE + 1 }, (_, i) => ({
+      rowId: `r${i}`,
+      txId: `t${i}`,
+    }));
+    await markRowsPosted(tx as any, "s1", mapping);
+    expect(tx.$executeRaw).toHaveBeenCalledTimes(2);
+    expect(tx.$executeRaw.mock.calls[1][1]).toEqual([`r${ROW_LINK_CHUNK_SIZE}`]);
+    expect(tx.statementRow.updateMany).toHaveBeenCalledTimes(2);
+  });
+
+  it("does nothing for an empty mapping", async () => {
+    const tx = mockTx();
+    await markRowsPosted(tx as any, "s1", []);
+    expect(tx.$executeRaw).not.toHaveBeenCalled();
+    expect(tx.statementRow.updateMany).not.toHaveBeenCalled();
   });
 });

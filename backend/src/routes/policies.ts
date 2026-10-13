@@ -3,7 +3,7 @@ import { requireAuth, requireRole } from "../middleware/auth";
 import { requireActivePlan } from "../middleware/requireActivePlan";
 import prisma from "../lib/prisma";
 import { getAgencyContext } from "../utils/get-agency";
-import { resolveProducerIdInput } from "../utils/producer-id";
+import { resolveProducerIdInput } from "../utils/id-input";
 import { z } from "zod";
 import { validateRequest } from "../middleware/validate";
 

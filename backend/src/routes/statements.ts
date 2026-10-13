@@ -24,13 +24,14 @@ import { runBackground } from "../utils/background";
 import { sendStatementParsed } from "../lib/email";
 import { z } from "zod";
 import { validateRequest } from "../middleware/validate";
-import { resolveProducerIdInput as resolveIdInput } from "../utils/producer-id";
+import { resolveIdInput } from "../utils/id-input";
 import {
   ConfirmConflictError,
   assertConfirmable,
   claimStatementForConfirm,
   findForeignCarrierIds,
   findInvalidRowReference,
+  markRowsPosted,
 } from "../lib/statements/confirm";
 
 const router = Router();
@@ -995,9 +996,13 @@ router.post(
         statement.carrierId = carrierInput.id;
       }
 
-      const rows = await prisma.statementRow.findMany({
-        where: { statementId, reviewStatus: { not: "SKIPPED" } },
+      // One snapshot of all rows: posted rows and skippedRows both derive from
+      // it, and only these exact rows are updated inside the transaction.
+      const allRows = await prisma.statementRow.findMany({
+        where: { statementId },
       });
+      const rows = allRows.filter((r) => r.reviewStatus !== "SKIPPED");
+      const skippedCount = allRows.length - rows.length;
 
       // 1. Pre-load all needed data
       const matchedPolicyIds = [
@@ -1126,10 +1131,6 @@ router.post(
       }
 
       // ── Persist everything in one database transaction (Interactive) ────────
-      const skippedCount = await prisma.statementRow.count({
-        where: { statementId, reviewStatus: "SKIPPED" },
-      });
-
       await prisma.$transaction(
         async (tx) => {
           // 0. Atomic claim (ADR-003) — FIRST write. If another confirm won the
@@ -1151,21 +1152,11 @@ router.post(
             });
           }
 
-          // 2. Bulk-link each StatementRow to its transactionId using iterative updates inside the transaction
-          for (const { rowId, txId } of rowToTxMapping) {
-            await tx.statementRow.update({
-              where: { id: rowId },
-              data: { transactionId: txId },
-            });
-          }
-
-          // 3. Bulk-mark non-skipped rows as CONFIRMED
-          await tx.statementRow.updateMany({
-            where: { statementId, reviewStatus: { not: "SKIPPED" } },
-            data: { reviewStatus: "CONFIRMED" },
-          });
+          // 2. Bulk-link each posted StatementRow to its transactionId and
+          // 3. mark exactly those rows CONFIRMED (one bulk UPDATE per chunk)
+          await markRowsPosted(tx, statementId, rowToTxMapping);
         },
-        // Large statements link rows one by one — allow more than the 5s default
+        // Headroom over the 5s default for large statements on a remote DB
         { maxWait: 10_000, timeout: 30_000 },
       );
 

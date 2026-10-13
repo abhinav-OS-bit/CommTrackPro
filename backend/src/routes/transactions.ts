@@ -2,7 +2,7 @@ import { Router, Request, Response } from "express";
 import { requireAuth, requireRole } from "../middleware/auth";
 import prisma from "../lib/prisma";
 import { getAgencyContext } from "../utils/get-agency";
-import { resolveProducerIdInput } from "../utils/producer-id";
+import { resolveProducerIdInput } from "../utils/id-input";
 import { calculateSplit } from "../lib/reconciliation/splits";
 import { transactionsToCSV, transactionsToExcel } from "../utils/export";
 import { z } from "zod";

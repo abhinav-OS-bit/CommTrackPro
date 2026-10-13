@@ -9,6 +9,7 @@ const { db, tx } = vi.hoisted(() => {
     statement: { updateMany: vi.fn() },
     commissionTransaction: { createMany: vi.fn() },
     statementRow: { update: vi.fn(), updateMany: vi.fn() },
+    $executeRaw: vi.fn(),
   };
   const db = {
     statement: { findFirst: vi.fn(), create: vi.fn(), update: vi.fn() },
@@ -106,6 +107,7 @@ beforeEach(() => {
   tx.statement.updateMany.mockResolvedValue({ count: 1 });
   tx.commissionTransaction.createMany.mockResolvedValue({ count: 1 });
   tx.statementRow.update.mockResolvedValue({});
+  tx.$executeRaw.mockResolvedValue(1);
   tx.statementRow.updateMany.mockResolvedValue({ count: 1 });
 });
 
@@ -161,6 +163,50 @@ describe("POST /:id/confirm", () => {
     expect(db.statement.update).not.toHaveBeenCalled();
   });
 
+  it("links and confirms exactly the posted snapshot rows in one bulk write", async () => {
+    db.statementRow.findMany.mockResolvedValue([
+      row({ id: "r1" }),
+      row({ id: "r2", rowIndex: 1 }),
+      row({ id: "r3", rowIndex: 2, reviewStatus: "SKIPPED" }),
+    ]);
+    const res = await call("post", "/:id/confirm", { params: { id: "s1" } });
+    expect(res.statusCode).toBe(200);
+    // snapshot read once, no separate live skipped count
+    expect(db.statementRow.findMany.mock.calls[0][0].where).toEqual({
+      statementId: "s1",
+    });
+    expect(db.statementRow.count).not.toHaveBeenCalled();
+    expect(tx.statement.updateMany.mock.calls[0][0].data).toMatchObject({
+      confirmedRows: 2,
+      skippedRows: 1,
+    });
+    const txIds = tx.commissionTransaction.createMany.mock.calls[0][0].data.map(
+      (t: any) => t.id,
+    );
+    expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
+    expect(tx.$executeRaw.mock.calls[0].slice(1)).toEqual([
+      ["r1", "r2"],
+      txIds,
+      "s1",
+    ]);
+    expect(tx.statementRow.update).not.toHaveBeenCalled();
+    expect(tx.statementRow.updateMany).toHaveBeenCalledWith({
+      where: { id: { in: ["r1", "r2"] }, statementId: "s1" },
+      data: { reviewStatus: "CONFIRMED" },
+    });
+  });
+
+  it("returns 500 and stops writing when createMany fails after the claim", async () => {
+    tx.commissionTransaction.createMany.mockRejectedValue(new Error("boom"));
+    const { runReconciliation } = await import("../lib/reconciliation/engine");
+    const res = await call("post", "/:id/confirm", { params: { id: "s1" } });
+    expect(res.statusCode).toBe(500);
+    expect(tx.statement.updateMany).toHaveBeenCalledTimes(1);
+    expect(tx.$executeRaw).not.toHaveBeenCalled();
+    expect(tx.statementRow.updateMany).not.toHaveBeenCalled();
+    expect(runReconciliation).not.toHaveBeenCalled();
+  });
+
   it("scopes the matched-policy lookup to the agency", async () => {
     await call("post", "/:id/confirm", { params: { id: "s1" } });
     expect(db.policy.findMany.mock.calls[0][0].where).toEqual({
@@ -183,6 +229,25 @@ describe("POST /:id/confirm", () => {
     });
     expect(res.statusCode).toBe(400);
     expect(res.body).toEqual({ error: "Invalid carrierId" });
+    expect(db.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("returns 400 for a non-string body carrierId (validateRequest does not type-check it)", async () => {
+    const res = await call("post", "/:id/confirm", {
+      params: { id: "s1" },
+      body: { carrierId: { not: "x" } },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.body).toEqual({ error: "Invalid carrierId" });
+    expect(db.carrier.findMany).not.toHaveBeenCalled();
+  });
+
+  it("returns 400 when a stored row carrier is foreign", async () => {
+    db.statementRow.findMany.mockResolvedValue([
+      row({ matchedPolicyId: null, carrierId: "xForeign" }),
+    ]);
+    const res = await call("post", "/:id/confirm", { params: { id: "s1" } });
+    expect(res.statusCode).toBe(400);
     expect(db.$transaction).not.toHaveBeenCalled();
   });
 
