@@ -55,6 +55,11 @@ export async function runReconciliation(
   // Evaluate policy years as of the end of the statement period (not today) so
   // historical periods use the schedule that was in force at the time.
   const periodEnd = periodEndDate(statementPeriod);
+  if (!periodEnd) {
+    console.warn(
+      `⚠️ [Reconciliation] Malformed statementPeriod "${statementPeriod}" (expected YYYY-MM); falling back to today for policy year.`,
+    );
+  }
 
   let created = 0;
   let updated = 0;
@@ -267,9 +272,9 @@ function roundMoney(value: Prisma.Decimal): Prisma.Decimal {
 }
 
 /**
- * Last instant (local time) of a `YYYY-MM` statement period, or null if the
- * period is malformed. Local time matches `calculatePolicyYear` and the
- * period generation in the statements route.
+ * Last instant (UTC) of a `YYYY-MM` statement period, or null if the period is
+ * malformed. UTC matches how effective dates are stored ("YYYY-MM-DD" → UTC
+ * midnight) and the UTC getters in `calculatePolicyYear`.
  */
 export function periodEndDate(statementPeriod: string): Date | null {
   const match = /^(\d{4})-(\d{2})$/.exec(statementPeriod);
@@ -277,6 +282,6 @@ export function periodEndDate(statementPeriod: string): Date | null {
   const year = Number(match[1]);
   const month = Number(match[2]);
   if (month < 1 || month > 12) return null;
-  // Day 1 of the following month minus 1 ms (Date handles Dec → Jan rollover)
-  return new Date(new Date(year, month, 1).getTime() - 1);
+  // Day 1 of the following month minus 1 ms (Date.UTC handles Dec → Jan rollover)
+  return new Date(Date.UTC(year, month, 1) - 1);
 }

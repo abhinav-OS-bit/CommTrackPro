@@ -14,9 +14,11 @@ export function calculatePolicyYear(
 ): number {
   const eff = new Date(effectiveDate);
   const now = asOf;
+  // UTC getters: effective dates are stored as UTC midnight ("YYYY-MM-DD"),
+  // so local getters would shift them a day/month on non-UTC servers.
   const monthsSince =
-    (now.getFullYear() - eff.getFullYear()) * 12 +
-    (now.getMonth() - eff.getMonth());
+    (now.getUTCFullYear() - eff.getUTCFullYear()) * 12 +
+    (now.getUTCMonth() - eff.getUTCMonth());
   if (monthsSince < 12) return 1;
   return Math.floor(monthsSince / 12) + 1;
 }
