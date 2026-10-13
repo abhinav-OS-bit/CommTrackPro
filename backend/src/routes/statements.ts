@@ -33,6 +33,10 @@ import {
   findInvalidRowReference,
   markRowsPosted,
 } from "../lib/statements/confirm";
+import {
+  normalizeStatementPeriod,
+  resolveStatementPeriod,
+} from "../lib/statementPeriod";
 
 const router = Router();
 
@@ -392,6 +396,21 @@ async function processStatementAsync(
         ),
       ) / 100;
 
+    const detectedPeriod = normalizeStatementPeriod(parsed.statementPeriod);
+    if (parsed.statementPeriod && !detectedPeriod) {
+      console.warn(
+        `⚠️ [processStatementAsync] Ignoring invalid AI statement period: ${parsed.statementPeriod}`,
+      );
+    }
+    const existingStatement = await prisma.statement.findUnique({
+      where: { id: statementId },
+      select: { statementPeriod: true },
+    });
+    const periodToSave = resolveStatementPeriod(
+      existingStatement?.statementPeriod,
+      detectedPeriod,
+    );
+
     await prisma.statement.update({
       where: { id: statementId },
       data: {
@@ -399,6 +418,7 @@ async function processStatementAsync(
         totalRows: parsed.rows.length,
         totalAmount,
         carrierId: carrierId || null,
+        ...(periodToSave ? { statementPeriod: periodToSave } : {}),
       },
     });
 
@@ -985,6 +1005,14 @@ router.post(
             .length > 0)
       ) {
         res.status(400).json({ error: "Invalid carrierId" });
+        return;
+      }
+
+      if (
+        statement.statementPeriod &&
+        !normalizeStatementPeriod(statement.statementPeriod)
+      ) {
+        res.status(400).json({ error: "Invalid statement period" });
         return;
       }
 
