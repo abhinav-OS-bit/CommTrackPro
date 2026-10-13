@@ -29,6 +29,15 @@ describe("escapeCsvCell", () => {
     ["null", null, `""`],
     ["undefined", undefined, `""`],
     ["decimal-like", decimalLike, `"-12.50"`],
+    ["leading space", " =1", `" =1"`],
+    ["fullwidth equals", "\uFF1D1", `"\uFF1D1"`],
+    ["minus expression", "-1+1", `"'-1+1"`],
+    ["negative leading dot", "-.5", `"'-.5"`],
+    ["negative trailing dot", "-5.", `"'-5."`],
+    ["exponent notation", "1e5", `"1e5"`],
+    ["already quote-prefixed", "'=x", `"'=x"`],
+    ["formula on second line", "a\n=cmd", `"a\n=cmd"`],
+    ["plus phone-like", "+1 555 0100", `"'+1 555 0100"`],
     ["quote after formula char", `=1+"a"`, `"'=1+""a"""`],
   ];
   it.each(cases)("%s", (_n, input, expected) => {
@@ -81,6 +90,16 @@ describe("reportToCSV", () => {
       { carrierName: "=evil()", totalCommission: -5, transactionCount: 2 },
     ]);
     expect(csv.split("\n")[1]).toBe(`"'=evil()","-5.00","2"`);
+  });
+});
+
+describe("reportToCSV null handling", () => {
+  it("renders null/undefined as empty cells", () => {
+    // Intentional fix: old code printed the literal text "null"/"undefined".
+    const csv = reportToCSV("commission-by-carrier", [
+      { carrierName: null, totalCommission: 1, transactionCount: undefined },
+    ]);
+    expect(csv.split("\n")[1]).toBe(`"","1.00",""`);
   });
 });
 
