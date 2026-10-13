@@ -29,4 +29,17 @@ describe("calculatePolicyYear", () => {
   it("returns 1 for a future effective date", () => {
     expect(calculatePolicyYear(new Date(2027, 0, 1))).toBe(1);
   });
+
+  it("uses an injected asOf date instead of now", () => {
+    const eff = new Date(2025, 2, 1);
+    expect(calculatePolicyYear(eff, new Date(2026, 0, 31))).toBe(1);
+    expect(calculatePolicyYear(eff, new Date(2026, 1, 28))).toBe(1);
+    expect(calculatePolicyYear(eff, new Date(2026, 2, 1))).toBe(2);
+  });
+
+  it("treats a Jan 31 → Feb 1 boundary as a month change", () => {
+    const eff = new Date(2025, 1, 1);
+    expect(calculatePolicyYear(eff, new Date(2026, 0, 31, 23, 59, 59, 999))).toBe(1);
+    expect(calculatePolicyYear(eff, new Date(2026, 1, 1))).toBe(2);
+  });
 });

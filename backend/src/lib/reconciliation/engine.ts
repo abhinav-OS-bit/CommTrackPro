@@ -52,6 +52,10 @@ export async function runReconciliation(
     existingMissingPayments.map((mp) => [mp.policyId, mp]),
   );
 
+  // Evaluate policy years as of the end of the statement period (not today) so
+  // historical periods use the schedule that was in force at the time.
+  const periodEnd = periodEndDate(statementPeriod);
+
   let created = 0;
   let updated = 0;
 
@@ -65,7 +69,13 @@ export async function runReconciliation(
       (t) => t.paymentType !== "CHARGEBACK",
     );
 
-    const expectedAmount = calculateExpectedCommission(policy);
+    // Policies that only became effective after this period owed nothing in it
+    if (periodEnd && new Date(policy.effectiveDate) > periodEnd) continue;
+
+    const expectedAmount = calculateExpectedCommission(
+      policy,
+      periodEnd ?? undefined,
+    );
     if (expectedAmount === null) continue; // no matching schedule
 
     const actualAmount = nonChargeback.reduce(
@@ -137,24 +147,26 @@ export async function runReconciliation(
         reason,
         status: "OPEN",
       });
-      created++;
     }
   }
 
   // Step 5: Execute all updates and creates in a single transaction (or batches)
   if (creates.length > 0) {
-    let createdSuccessfully = true;
-    try {
-      await prisma.missingPayment.createMany({ data: creates });
-    } catch (err: any) {
-      if (err.code === "P2002") {
-        console.warn(
-          `[Reconciliation] Concurrent run detected for period ${statementPeriod} (P2002). Skipping creates.`,
-        );
-        createdSuccessfully = false;
-      } else {
-        throw err;
-      }
+    // skipDuplicates relies on @@unique([policyId, statementPeriod]): rows a
+    // concurrent run already inserted are skipped instead of aborting the batch.
+    const result = await prisma.missingPayment.createMany({
+      data: creates,
+      skipDuplicates: true,
+    });
+    created = result.count;
+
+    // Some rows already existed → a concurrent run owns those alerts. We can't
+    // tell which rows were skipped, so (as before) skip emails for this batch.
+    const createdSuccessfully = result.count === creates.length;
+    if (!createdSuccessfully) {
+      console.warn(
+        `⚠️ [Reconciliation] Concurrent run detected for period ${statementPeriod}: ${creates.length - result.count} duplicate(s) skipped.`,
+      );
     }
 
     // Fire off emails for newly detected missing payments (fire-and-forget)
@@ -208,7 +220,10 @@ export async function runReconciliation(
  * Calculate expected monthly commission for a policy based on its carrier's
  * commission schedule.
  */
-export function calculateExpectedCommission(policy: any): Prisma.Decimal | null {
+export function calculateExpectedCommission(
+  policy: any,
+  asOf?: Date,
+): Prisma.Decimal | null {
   const schedules = policy.carrier.schedules as any[];
   if (!schedules.length) return null;
 
@@ -216,7 +231,7 @@ export function calculateExpectedCommission(policy: any): Prisma.Decimal | null 
 
   // Compute policy year from effectiveDate rather than relying on the DB
   // column, which is only updated by a daily cron job and may be stale.
-  const policyYear = calculatePolicyYear(policy.effectiveDate);
+  const policyYear = calculatePolicyYear(policy.effectiveDate, asOf);
 
   // Find schedule: exact product type match first, then any match for policyYear
   let schedule = schedules.find(
@@ -232,9 +247,36 @@ export function calculateExpectedCommission(policy: any): Prisma.Decimal | null 
     // Monthly expected = (annualPremium / 12) × (rate / 100)
     const annualPremium = new Prisma.Decimal(policy.annualPremium);
     const rateValue = new Prisma.Decimal(schedule.rateValue);
-    return annualPremium.dividedBy(12).times(rateValue.dividedBy(100));
+    return roundMoney(
+      annualPremium.dividedBy(12).times(rateValue.dividedBy(100)),
+    );
   } else {
     // FLAT
-    return new Prisma.Decimal(schedule.rateValue);
+    return roundMoney(new Prisma.Decimal(schedule.rateValue));
   }
+}
+
+// ─── Helpers ────────────────────────────────────────────────────────────────
+
+/**
+ * Round a money amount to 2 dp (ROUND_HALF_UP) to match the Decimal(10, 2)
+ * columns it is compared against and stored in.
+ */
+function roundMoney(value: Prisma.Decimal): Prisma.Decimal {
+  return value.toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
+}
+
+/**
+ * Last instant (local time) of a `YYYY-MM` statement period, or null if the
+ * period is malformed. Local time matches `calculatePolicyYear` and the
+ * period generation in the statements route.
+ */
+export function periodEndDate(statementPeriod: string): Date | null {
+  const match = /^(\d{4})-(\d{2})$/.exec(statementPeriod);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  if (month < 1 || month > 12) return null;
+  // Day 1 of the following month minus 1 ms (Date handles Dec → Jan rollover)
+  return new Date(new Date(year, month, 1).getTime() - 1);
 }
