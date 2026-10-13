@@ -311,6 +311,12 @@ Content-Type: application/json
 | GET | `/api/jobs/weekly-summary` | Cron: weekly email summary |
 | GET | `/api/jobs/update-policy-years` | Cron: auto-increment policy years |
 
+**Role requirements (ADR-002, enforced with `requireRole`):**
+- ADMIN or PRODUCER: `POST /api/statements/upload`, `PATCH /api/statements/:id/rows/:rowId`, `PATCH /api/statements/:id/rows-batch`, `POST /api/statements/:id/confirm`, `PATCH /api/transactions/:id`, `PATCH /api/missing-payments/:id`.
+- ADMIN only: `POST/DELETE /api/producers/:id/split-rules`, `POST /api/producers/:id/statement/send`, `DELETE /api/carriers/:id/schedule`.
+- No mutating route accepts VIEWER. Known exception: `PATCH /api/onboarding/complete` (CT-029).
+- Requests from users with `isActive = false` get 403 (see §10).
+
 ---
 
 ## 7. Environment Variables
@@ -397,6 +403,13 @@ cd e2e && npx playwright test
 6. **Unique constraints**: Policy uniqueness is `[agencyId, carrierId, policyNumber]`. Don't create duplicate policies.
 7. **Soft deletes**: Carriers use `isArchived` (not hard delete). Producers use `isActive`.
 8. **Statement flow**: StatementRows go through `PENDING → CONFIRMED/CORRECTED/SKIPPED`. Only `CONFIRMED` rows create transactions. A statement's `parseStatus` progresses: `PENDING → PROCESSING → NEEDS_REVIEW → CONFIRMED`.
+- **Confirm is idempotent via a status claim (ADR-003).** Confirm is accepted only from `NEEDS_REVIEW`. The first write in the confirm `$transaction` is `updateMany({ where: { id, agencyId, parseStatus: "NEEDS_REVIEW" } })`. If `count !== 1`, the handler returns 409 and the transaction rolls back. All posting happens in that same transaction.
+- **Row-to-transaction linking uses raw SQL (ADR-004).** Confirm links rows to transactions with `$executeRaw` (`unnest`, 5000-row chunks) in `lib/statements/confirm.ts`. This has not yet been run against a real Postgres. Do not change it without an integration test (CT-040).
+- **Client IDs must belong to the caller's agency.** Covers `carrierId` and `matchedPolicyId` on statement upload, row PATCH, batch PATCH and confirm, and `producerId` on policy create/update and transaction PATCH (400 `Invalid producerId`). Input shape checks for IDs live in `utils/id-input.ts`. Rows stored before these checks are not re-checked.
+
+### Authorization
+- Mutating routes apply `requireRole` per the ADR-002 matrix (see §6 role requirements). Do not add a mutating route without a role guard.
+- `requireAuth` returns 403 for users with `isActive = false`, including on cache hits. The 403 body does not include the caller's role.
 
 ### Performance
 9. **Redis caching**: Auth tokens cached for 10min, DB user lookups cached for 5min. Call `invalidateUserCache()` when roles change.
@@ -446,7 +459,8 @@ cd e2e && npx playwright test
 
 ## 13. Testing
 
-- **E2E tests**: Located in `e2e/tests/` using Playwright
+- **Unit tests**: `npm test -w backend` runs vitest on `backend/src/**/*.test.ts`. Prisma, Redis and Supabase are mocked, so these tests prove guard and claim logic only. They do not prove real DB concurrency or the raw SQL in confirm (ADR-001, ADR-004). Coverage tooling is not installed.
+- **E2E tests**: Located in `e2e/tests/` using Playwright. **Never run by the AI team** (global setup truncates the database; see CLAUDE.md).
 - **Manual test scripts**: Located in `manual-test/` (gitignored)
 - **API health check**: `GET /health` returns `{ status: 'ok', timestamp: '...' }`
 - When making changes, verify by:

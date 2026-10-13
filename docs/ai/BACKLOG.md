@@ -6,10 +6,10 @@
 ## Cycle 1 (approved 2026-10-14)
 | ID | Type | Sev | Effort | Status | Branch | Summary |
 |---|---|---|---|---|---|---|
-| CT-000 | chore | — | S | TODO | `ai/chore-000-test-harness` | Backend vitest harness (dep approved, ADR-001) |
-| CT-003 | security | High | M | TODO | `ai/fix-003-authz-hardening` | Reject inactive users; role guards per ADR-002; validate `producerId` ownership |
-| CT-001 | bug | Critical | M | TODO | `ai/fix-001-confirm-integrity` | Atomic, status-guarded statement confirm; agency-check client IDs |
-| CT-002 | bug | Critical | S | TODO | `ai/fix-002-negative-amounts-period` | Keep sign on chargebacks; persist statement period; clamp confidence |
+| CT-000 | chore | — | S | DONE (merged into baseline) | `ai/chore-000-test-harness` | Backend vitest harness (dep approved, ADR-001) |
+| CT-003 | security | High | M | DONE | `ai/fix-003-authz-hardening` | Reject inactive users; role guards per ADR-002; validate `producerId` ownership |
+| CT-001 | bug | Critical | M | DONE | `ai/fix-001-confirm-integrity` | Atomic, status-guarded statement confirm; agency-check client IDs |
+| CT-002 | bug | Critical | S | DONE | `ai/fix-002-negative-amounts-period` | Keep sign on chargebacks; persist statement period; clamp confidence |
 
 Order: CT-000 → merged into baseline → CT-003 ∥ CT-002 → CT-001 (branches from reviewed CT-003; both touch `statements.ts`).
 
@@ -56,3 +56,18 @@ Order: CT-000 → merged into baseline → CT-003 ∥ CT-002 → CT-001 (branche
 | CT-024 | ops | Medium | S | Trigger cron jobs on VPS deployment | NEEDS APPROVAL (prod config) |
 | CT-025 | chore | Low | S | Fix `e2e` `test` script; refresh PRD status table | |
 | CT-026 | security | High | — | Purge `e2e/storageState.json` from git history | **User action** (history rewrite); revoke done by user |
+| CT-027 | bug | Medium | S | `updateTransactionSchema` in transactions.ts not wrapped in `body:` so `validateRequest` validates nothing for PATCH /transactions/:id | found in CT-003 review (`transactions.ts:13-16`) |
+| CT-028 | security | Medium | S | `requireAuth` calls `next()` without `dbUser` on DB error; inactive users may reach routes with own lookups (`/me`, `/profile`, onboarding). Return 503 | `middleware/auth.ts:186-189` |
+| CT-029 | security | Low | S | `PATCH /onboarding/complete` lets VIEWER flip `onboardingCompleted` (ADR-002 "never VIEWER") | `onboarding.ts:138` |
+| CT-030 | bug | Medium | S | Frontend: deactivated user gets 403 on `/me` and sees broken dashboard instead of sign-out; `useUser.ts:31`, `api.ts:63` | |
+| CT-031 | chore | Low | S | `settings/page.tsx:453` says PRODUCER "Cannot modify agency data" — contradicts ADR-002; update copy | |
+| CT-032 | bug | Low | S | Deactivated producers can still be assigned (`policies.ts`, `transactions.ts`) | |
+| CT-033 | security | Low | S | Cache race: in-flight `requireAuth` can re-cache `isActive:true` after `invalidateUserCache` (≤5 min) | `auth.ts:177`, `team.ts:247` |
+| CT-034 | test | Low | S | Tests for producerId 400 paths and inactive user on `requireRole` fallback path | |
+| CT-035 | bug | Medium | S | Upload `statementPeriod` validated only as `z.string()`; a bad value now 400s at confirm (CT-002) with no way to correct. Validate with YYYY-MM regex at upload | `statements.ts:66,480` — unblocked: CT-002 added `lib/statementPeriod.ts` |
+| CT-036 | bug | Medium | S | `validateRequest` schema wrapping: `statementRowUpdateSchema`, `batchUpdateStatementRowsSchema`, `confirmStatementSchema`, `updateTransactionSchema` not wrapped in `body:` so validation is a no-op (BUG-011). Verify rows-batch PATCH 400 (`rowIds` top-level) first. See ADR-005 | `statements.ts`, `transactions.ts` |
+| CT-037 | bug | Medium | S | Row PATCH checks status then writes non-atomically vs confirm; make the write conditional on status (BUG-013) | `statements.ts` |
+| CT-038 | bug | Medium | S | `totalAmount` computed as float sum; use Decimal (BUG-014) | `statements.ts` |
+| CT-039 | bug | Low | S | Frontend: confirm 409 shown as error toast with no refresh/redirect (BUG-015) | `statements/upload/page.tsx:83-84` |
+| CT-040 | test | Medium | M | Integration test of confirm + raw-SQL row→transaction link against a disposable Postgres (ADR-004). **NEEDS APPROVAL** (test DB — never the real one) | `lib/statements/confirm.ts` |
+| CT-041 | chore | Low | S | Rename leftover producer-flavoured names in confirm; dedupe carrier checks | `lib/statements/confirm.ts` |

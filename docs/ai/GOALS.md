@@ -5,25 +5,25 @@
 ## O1 — Money is never wrong
 | KR | Target | Current |
 |---|---|---|
-| Known double-post / sign-flip / wrong-period bugs open | 0 | 3 (BUG-001, BUG-002, BUG-003) |
-| Unit-test line coverage of pure helpers in `lib/reconciliation/*` and `lib/openai/parser.ts` | ≥ 80% | 0% (no harness) |
+| Known double-post / sign-flip / wrong-period bugs open | 0 | 0 open. BUG-001, BUG-002, BUG-003 fixed on branches (CT-001/002), pending merge. Verified with mocked Prisma and unit tests only |
+| Unit-test line coverage of pure helpers in `lib/reconciliation/*` and `lib/openai/parser.ts` | ≥ 80% | Not measured. No coverage tool is installed, so coverage is unknown. 136 tests exist (CT-000) |
 
 ## O2 — Tenants and roles are airtight
 | KR | Target | Current |
 |---|---|---|
-| Routes accepting foreign-agency IDs | 0 | ≥ 6 call sites (BUG-005) |
-| Mutating routes with explicit role guard (per ADR-002) | 100% | ~10 unguarded (BUG-004) |
-| Deactivated users rejected by API | yes | no (BUG-006) |
+| Routes accepting foreign-agency IDs | 0 | Fixed on branches for `producerId` (CT-003) and statement/policy/carrier IDs (CT-001). Pending merge. Legacy rows already stored with foreign IDs are not repaired |
+| Mutating routes with explicit role guard (per ADR-002) | 100% | ADR-002 guards applied on `ai/fix-003-authz-hardening` (pending merge). Known exception: `PATCH /api/onboarding/complete` (CT-029) |
+| Deactivated users rejected by API | yes | yes on `ai/fix-003-authz-hardening` (BUG-006), pending merge. Frontend still shows a broken dashboard instead of signing out (CT-030) |
 
 ## O3 — A safety net exists
 | KR | Target | Current |
 |---|---|---|
-| Backend unit suite exists and runs | < 10 s | none |
-| CI check workflow (typecheck + test + build) proposed | proposed & approved | not started — **needs approval** (touches `.github/`) |
+| Backend unit suite exists and runs | < 10 s | Yes. 136 tests (1 todo), about 1 s on `ai/integration-cycle1`. Mocked Prisma and Redis only; no real DB |
+| CI check workflow (typecheck + test + build) proposed | proposed & approved | Not started. **Needs approval** (touches `.github/`, CT-021) |
 
 ## O4 — Core workflows complete
 | KR | Target | Current |
 |---|---|---|
-| Statement in NEEDS_REVIEW can be resumed from list | yes | no (BUG-010) |
-| Parse polling has timeout + error state | yes | no |
-| Cron jobs fire in production | yes | not triggered on VPS |
+| Statement in NEEDS_REVIEW can be resumed from list | yes | no (BUG-010, CT-010) |
+| Parse polling has timeout + error state | yes | no (CT-011) |
+| Cron jobs fire in production | yes | not triggered on VPS (CT-024) |

@@ -33,3 +33,15 @@
 - Context: confirm double-posts; `ParseStatus` enum has no intermediate state; cycle 1 forbids migrations.
 - Decision: claim inside the confirm `$transaction` via `updateMany({ where: { id, agencyId, parseStatus: "NEEDS_REVIEW" }, data: { parseStatus: "CONFIRMED" } })`; `count !== 1` → 409; all posting in the same transaction so failure rolls back the claim.
 - Consequences: relies on Postgres row-level locking of the conditional update; no new enum value. If a DB unique key is later judged necessary, a new ADR goes to the user first.
+
+## ADR-004 — Bulk raw-SQL row linking in confirm
+- Date: 2026-10-14 · Status: ACCEPTED (orchestrator)
+- Context: confirm must link many statement rows to the transactions it creates. Per-row updates are slow for large statements. Prisma's typed API has no bulk "update each row to its matching transaction" call.
+- Decision: link rows to transactions in one tagged `$executeRaw` per chunk, using `unnest` over the id arrays. Chunks are 5000 rows. Runs inside the confirm `$transaction`. Rows are updated only by `id IN` the rows posted in that confirm.
+- Consequences: **the raw SQL has not been run against a real Postgres.** Mocked-Prisma tests (ADR-001) cannot check SQL semantics, parameter types or the `unnest` join. Until CT-040 exists and passes, treat the bulk link as unverified. Mitigation: CT-040 (integration test against a disposable Postgres, never the real database). CT-040 needs user approval because it needs a test database.
+
+## ADR-005 — validateRequest schema wrapping deferred (CT-036); handlers type-check ids themselves
+- Date: 2026-10-14 · Status: ACCEPTED (orchestrator)
+- Context: `validateRequest` parses `{ body, query, params }`, but four schemas (`statementRowUpdateSchema`, `batchUpdateStatementRowsSchema`, `confirmStatementSchema`, `updateTransactionSchema`) are not wrapped in `body:`, so their validation is a no-op (BUG-011, CT-027/CT-036). Fixing the wrapping changes which requests are accepted, which is outside cycle 1 scope.
+- Decision: defer the fix to CT-036. In the meantime, ID and producer/carrier fields are type-checked and agency-scoped inside the handlers (`utils/id-input.ts`, CT-001 and CT-003 checks).
+- Consequences: other body fields on those four routes are not schema-validated until CT-036. Rows-batch PATCH may already always return 400 because `rowIds` is required at top level; this must be verified in CT-036.
