@@ -18,7 +18,7 @@ npm run build -w frontend
 No linter yet (CT-020).
 
 ## Safety rules (non-negotiable)
-- Work only on `ai/<type>-<id>-<slug>` branches derived from `ai/chore-baseline-wip`. Never commit to or force-push `main`. Never push or open PRs without user approval.
+- Interactive work: only on `ai/<type>-<id>-<slug>` branches derived from `ai/chore-baseline-wip`. The unattended runner (`ops/runner/`, ADR-006) works only on branch `claude`. Never commit to or force-push `main`. Never push or open PRs without user approval.
 - **Never run e2e tests or `backend/wipe_db.js`** — e2e global setup TRUNCATEs every table in `DATABASE_URL`. Never run `prisma migrate`/`db push` or touch a real database.
 - Never read, print, or commit secrets (`.env*`, keys, `e2e/storageState.json`).
 - No destructive commands (`rm -rf`, `git reset --hard` on shared work, DROP/TRUNCATE).

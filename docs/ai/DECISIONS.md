@@ -45,3 +45,9 @@
 - Context: `validateRequest` parses `{ body, query, params }`, but four schemas (`statementRowUpdateSchema`, `batchUpdateStatementRowsSchema`, `confirmStatementSchema`, `updateTransactionSchema`) are not wrapped in `body:`, so their validation is a no-op (BUG-011, CT-027/CT-036). Fixing the wrapping changes which requests are accepted, which is outside cycle 1 scope.
 - Decision: defer the fix to CT-036. In the meantime, ID and producer/carrier fields are type-checked and agency-scoped inside the handlers (`utils/id-input.ts`, CT-001 and CT-003 checks).
 - Consequences: other body fields on those four routes are not schema-validated until CT-036. Rows-batch PATCH may already always return 400 because `rowIds` is required at top level; this must be verified in CT-036.
+
+## ADR-006 — Unattended daily runner; all autonomous work on branch `claude`
+- Date: 2026-10-14 · Status: ACCEPTED (user)
+- Context: the user wants the agent flow to run 9am-5pm daily on their Mac, with updates and approvals through the Claude mobile app (Remote Control + push), and full in-repo permission on one branch.
+- Decision: autonomous work commits only to branch `claude` (cut from `ai/fix-001-confirm-integrity`), one commit per backlog item, replacing the per-item `ai/<type>-<id>-<slug>` rule for runner work. Still forbidden: commits to `main`, push, PRs, e2e runs, DB wipe, migrations, secrets. `.claude/hooks/guard.sh` enforces these; `permissions.deny` backs it up. The pause list in CLAUDE.md still applies: the runner parks the item and push-notifies instead of guessing.
+- Consequences: `claude` accumulates all runner commits; the user reviews and merges or cherry-picks. Runner files live in `ops/runner/`; the Mac must stay on and logged in. WhatsApp was declined for now (possible later via a Twilio bridge).
